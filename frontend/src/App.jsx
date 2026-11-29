@@ -2,9 +2,18 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate } from 'react-router-dom';
 import API from './api';
 
+const CATEGORIES = [
+  'Food Support',
+  'Education Support',
+  'Medical Support',
+  'Clothing',
+  'Transport',
+  'Skill Sharing',
+];
+
 function Navbar({ user, onLogout }) {
   return (
-    <nav className="navbar navbar-expand-lg navbar-dark bg-primary mb-4">
+    <nav className="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm mb-4">
       <div className="container">
         <Link className="navbar-brand fw-bold" to="/">Sahaayikha</Link>
         <div className="navbar-nav me-auto">
@@ -45,6 +54,9 @@ function FeedPage({ user }) {
   const [needs, setNeeds] = useState([]);
   const [resources, setResources] = useState([]);
   const [message, setMessage] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [locationQuery, setLocationQuery] = useState('');
+  const [showClosed, setShowClosed] = useState(true);
 
   const loadData = async () => {
     try {
@@ -73,8 +85,8 @@ function FeedPage({ user }) {
       await API.post('/matches/', payload);
       setMessage(
         type === 'need'
-          ? 'You offered help! View progress in My Matches.'
-          : 'Resource reserved! View progress in My Matches.'
+          ? 'You offered help! Open My Matches to coordinate and complete.'
+          : 'Resource reserved! Open My Matches to coordinate and complete.'
       );
       loadData();
     } catch (err) {
@@ -86,35 +98,142 @@ function FeedPage({ user }) {
   const canOfferHelp = user && (user.role === 'helper' || user.role === 'ngo');
   const canClaimResource = user && user.role === 'resident';
 
+  const matchesFilter = (item, openStatus) => {
+    const catOk = selectedCategory === 'All' || item.category === selectedCategory;
+    const locOk =
+      !locationQuery.trim() ||
+      item.location.toLowerCase().includes(locationQuery.trim().toLowerCase()) ||
+      item.title.toLowerCase().includes(locationQuery.trim().toLowerCase());
+    const statusOk = showClosed || item.status === openStatus;
+    return catOk && locOk && statusOk;
+  };
+
+  const filteredNeeds = needs.filter((n) => matchesFilter(n, 'open'));
+  const filteredResources = resources.filter((r) => matchesFilter(r, 'available'));
+
+  const openNeedsCount = needs.filter((n) => n.status === 'open').length;
+  const availableResourcesCount = resources.filter((r) => r.status === 'available').length;
+  const completedCount =
+    needs.filter((n) => n.status === 'fulfilled').length +
+    resources.filter((r) => r.status === 'delivered').length;
+
+  const statusBadgeClass = (status) => {
+    if (status === 'open' || status === 'available') return 'bg-success';
+    if (status === 'matched' || status === 'reserved') return 'bg-warning text-dark';
+    return 'bg-secondary';
+  };
+
   return (
-    <div className="container">
-      {message && <div className="alert alert-info">{message}</div>}
+    <div className="container pb-5">
+      {/* Live Impact Strip */}
+      <div className="row g-3 mb-4">
+        <div className="col-md-4">
+          <div className="card border-0 bg-light shadow-sm">
+            <div className="card-body py-3 d-flex justify-content-between align-items-center">
+              <span className="text-muted fw-semibold">Open Community Needs</span>
+              <span className="fs-4 fw-bold text-primary">{openNeedsCount}</span>
+            </div>
+          </div>
+        </div>
+        <div className="col-md-4">
+          <div className="card border-0 bg-light shadow-sm">
+            <div className="card-body py-3 d-flex justify-content-between align-items-center">
+              <span className="text-muted fw-semibold">Available Resources</span>
+              <span className="fs-4 fw-bold text-success">{availableResourcesCount}</span>
+            </div>
+          </div>
+        </div>
+        <div className="col-md-4">
+          <div className="card border-0 bg-light shadow-sm">
+            <div className="card-body py-3 d-flex justify-content-between align-items-center">
+              <span className="text-muted fw-semibold">Fulfilled Engagements</span>
+              <span className="fs-4 fw-bold text-dark">{completedCount}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="card shadow-sm mb-4">
+        <div className="card-body">
+          <div className="row g-2 align-items-center">
+            <div className="col-md-4">
+              <select
+                className="form-select"
+                value={selectedCategory}
+                onChange={(e) => setSelectedCategory(e.target.value)}
+              >
+                <option value="All">All Categories</option>
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+            <div className="col-md-5">
+              <input
+                type="text"
+                className="form-control"
+                placeholder="Search by location (e.g., Kottayam) or keyword..."
+                value={locationQuery}
+                onChange={(e) => setLocationQuery(e.target.value)}
+              />
+            </div>
+            <div className="col-md-3 d-flex justify-content-md-end">
+              <div className="form-check">
+                <input
+                  id="showClosedCheck"
+                  type="checkbox"
+                  className="form-check-input"
+                  checked={showClosed}
+                  onChange={(e) => setShowClosed(e.target.checked)}
+                />
+                <label className="form-check-label small" htmlFor="showClosedCheck">
+                  Show matched/completed
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {message && (
+        <div className="alert alert-info alert-dismissible fade show">
+          {message}
+          <button type="button" className="btn-close" onClick={() => setMessage('')} />
+        </div>
+      )}
 
       <div className="row g-4">
         <div className="col-md-6">
-          <h4 className="mb-3">Community Needs</h4>
-          {needs.length === 0 ? (
-            <p className="text-muted">No needs posted yet.</p>
+          <h4 className="mb-3">Community Needs ({filteredNeeds.length})</h4>
+          {filteredNeeds.length === 0 ? (
+            <p className="text-muted">No matching community needs found.</p>
           ) : (
-            needs.map((item) => (
+            filteredNeeds.map((item) => (
               <div className="card mb-3 shadow-sm" key={item.id}>
                 <div className="card-body">
-                  <div className="d-flex justify-content-between">
-                    <h5 className="card-title">{item.title}</h5>
+                  <div className="d-flex justify-content-between align-items-start">
+                    <h5 className="card-title mb-1">{item.title}</h5>
                     <span className="badge bg-warning text-dark">{item.urgency}</span>
                   </div>
-                  <p className="card-text">{item.description}</p>
+                  <p className="card-text mt-2">{item.description}</p>
                   <p className="small text-muted mb-2">
-                    Category: {item.category} • Location: {item.location} • Status: <strong>{item.status}</strong>
+                    <strong>{item.category}</strong> • {item.location} • Posted by{' '}
+                    <strong>{item.username || 'Resident'}</strong>
                   </p>
-                  {item.status === 'open' && canOfferHelp && item.user !== user.id && (
-                    <button
-                      className="btn btn-sm btn-success"
-                      onClick={() => handleMatch('need', item.id)}
-                    >
-                      Offer Help
-                    </button>
-                  )}
+                  <div className="d-flex justify-content-between align-items-center">
+                    <span className={`badge ${statusBadgeClass(item.status)} text-uppercase`}>
+                      {item.status}
+                    </span>
+                    {item.status === 'open' && canOfferHelp && item.user !== user.id && (
+                      <button
+                        className="btn btn-sm btn-success"
+                        onClick={() => handleMatch('need', item.id)}
+                      >
+                        Offer Help
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))
@@ -122,15 +241,15 @@ function FeedPage({ user }) {
         </div>
 
         <div className="col-md-6">
-          <h4 className="mb-3">Available Resources</h4>
-          {resources.length === 0 ? (
-            <p className="text-muted">No resources shared yet.</p>
+          <h4 className="mb-3">Available Resources ({filteredResources.length})</h4>
+          {filteredResources.length === 0 ? (
+            <p className="text-muted">No matching resources found.</p>
           ) : (
-            resources.map((item) => (
+            filteredResources.map((item) => (
               <div className="card mb-3 shadow-sm" key={item.id}>
                 <div className="card-body">
-                  <div className="d-flex justify-content-between align-items-center">
-                    <h5 className="card-title mb-0">{item.title}</h5>
+                  <div className="d-flex justify-content-between align-items-start">
+                    <h5 className="card-title mb-1">{item.title}</h5>
                     <div className="d-flex gap-1">
                       {item.user_role === 'ngo' && (
                         <span className="badge bg-info text-dark">NGO</span>
@@ -140,16 +259,22 @@ function FeedPage({ user }) {
                   </div>
                   <p className="card-text mt-2">{item.description}</p>
                   <p className="small text-muted mb-2">
-                    Qty: {item.quantity} • Location: {item.location} • Status: <strong>{item.status}</strong>
+                    Qty: <strong>{item.quantity}</strong> • {item.location} • Shared by{' '}
+                    <strong>{item.username || 'Helper'}</strong>
                   </p>
-                  {item.status === 'available' && canClaimResource && item.user !== user.id && (
-                    <button
-                      className="btn btn-sm btn-primary"
-                      onClick={() => handleMatch('resource', item.id)}
-                    >
-                      Claim Resource
-                    </button>
-                  )}
+                  <div className="d-flex justify-content-between align-items-center">
+                    <span className={`badge ${statusBadgeClass(item.status)} text-uppercase`}>
+                      {item.status}
+                    </span>
+                    {item.status === 'available' && canClaimResource && item.user !== user.id && (
+                      <button
+                        className="btn btn-sm btn-primary"
+                        onClick={() => handleMatch('resource', item.id)}
+                      >
+                        Claim Resource
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))
@@ -180,7 +305,7 @@ function MatchesPage() {
   const markComplete = async (id) => {
     try {
       await API.post(`/matches/${id}/complete/`);
-      setMsg('Match marked as completed!');
+      setMsg('Engagement marked as completed!');
       loadMatches();
     } catch (err) {
       setMsg('Could not update match status.');
@@ -188,26 +313,43 @@ function MatchesPage() {
   };
 
   return (
-    <div className="container">
-      <h3 className="mb-3">My Matches & Activity</h3>
+    <div className="container pb-5">
+      <h3 className="mb-3">My Matches & Coordination</h3>
       {msg && <div className="alert alert-success">{msg}</div>}
       {matches.length === 0 ? (
-        <p className="text-muted">No active matches yet.</p>
+        <div className="alert alert-light border">
+          No matches yet. Offer help on a Need or claim an Available Resource from the Community Feed.
+        </div>
       ) : (
         <div className="row g-3">
           {matches.map((m) => (
             <div className="col-md-6" key={m.id}>
-              <div className="card shadow-sm">
+              <div className="card shadow-sm h-100">
                 <div className="card-body">
-                  <div className="d-flex justify-content-between">
-                    <h6 className="fw-bold">
-                      {m.need ? `Need #${m.need}` : `Resource #${m.resource}`}
-                    </h6>
-                    <span className={`badge ${m.status === 'completed' ? 'bg-success' : 'bg-primary'}`}>
+                  <div className="d-flex justify-content-between align-items-start mb-2">
+                    <div>
+                      <span className="badge bg-light text-dark border me-2">
+                        {m.need ? 'Need Fulfillment' : 'Resource Claim'}
+                      </span>
+                      <h5 className="card-title mt-1 mb-0">{m.item_title}</h5>
+                    </div>
+                    <span className={`badge text-uppercase ${m.status === 'completed' ? 'bg-success' : 'bg-primary'}`}>
                       {m.status}
                     </span>
                   </div>
-                  <p className="small text-muted mb-2">Match ID: #{m.id}</p>
+                  <p className="small text-muted mb-2">
+                    {m.item_category} • Location: <strong>{m.item_location}</strong>
+                  </p>
+                  <div className="bg-light rounded p-2 small mb-3">
+                    <div>
+                      <strong>Posted by:</strong> {m.owner_username}{' '}
+                      {m.owner_email && <span>({m.owner_email})</span>}
+                    </div>
+                    <div>
+                      <strong>{m.need ? 'Helper:' : 'Claimed by:'}</strong> {m.helper_username}{' '}
+                      {m.helper_email && <span>({m.helper_email})</span>}
+                    </div>
+                  </div>
                   {m.status !== 'completed' && (
                     <button
                       className="btn btn-sm btn-outline-success"
@@ -291,7 +433,13 @@ function RegisterPage() {
       await API.post('/auth/register/', form);
       setStatusMsg('Registration successful! You can log in now.');
     } catch (err) {
-      setStatusMsg('Registration failed. Try a different username.');
+      const data = err.response?.data;
+      if (data && typeof data === 'object') {
+        const firstMsg = Object.values(data).flat()[0];
+        setStatusMsg(firstMsg || 'Registration failed.');
+      } else {
+        setStatusMsg('Server unreachable. Check if Django runserver is running.');
+      }
     }
   };
 
@@ -310,7 +458,7 @@ function RegisterPage() {
           />
         </div>
         <div className="mb-3">
-          <label className="form-label">Email</label>
+          <label className="form-label">Email (for match coordination)</label>
           <input
             type="email"
             className="form-control"
@@ -390,12 +538,9 @@ function PostItemPage({ user }) {
         <div className="mb-3">
           <label className="form-label">Category</label>
           <select className="form-select" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="Food Support">Food Support</option>
-            <option value="Education Support">Education Support</option>
-            <option value="Medical Support">Medical Support</option>
-            <option value="Clothing">Clothing</option>
-            <option value="Transport">Transport</option>
-            <option value="Skill Sharing">Skill Sharing</option>
+            {CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
           </select>
         </div>
         {isResident ? (

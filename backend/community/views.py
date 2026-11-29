@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -53,9 +54,14 @@ class ResourceListCreateView(generics.ListCreateAPIView):
 
 
 class MatchListCreateView(generics.ListCreateAPIView):
-    queryset = Match.objects.all().order_by('-created_at')
     serializer_class = MatchSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        return Match.objects.filter(
+            Q(helper=user) | Q(need__user=user) | Q(resource__user=user)
+        ).distinct().order_by('-created_at')
 
     def perform_create(self, serializer):
         user = self.request.user
@@ -92,6 +98,15 @@ class MatchCompleteView(APIView):
 
     def post(self, request, pk):
         match = get_object_or_404(Match, pk=pk)
+        user = request.user
+        is_participant = (
+            match.helper == user
+            or (match.need and match.need.user == user)
+            or (match.resource and match.resource.user == user)
+        )
+        if not is_participant:
+            raise PermissionDenied("You are not authorized to complete this match.")
+
         match.status = 'completed'
         match.save()
         if match.need:
@@ -100,3 +115,4 @@ class MatchCompleteView(APIView):
         if match.resource:
             match.resource.status = 'delivered'
             match.resource.save()
+        return Response({'status': 'completed'}, status=status.HTTP_200_OK)
