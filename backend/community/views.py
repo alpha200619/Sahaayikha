@@ -5,6 +5,8 @@ from rest_framework import generics, permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from ml_model.predictor import classify_need_text
+from .matching import get_recommendations_for_need
 from .models import Need, Resource, Match
 from .serializers import (
     RegisterSerializer,
@@ -31,6 +33,18 @@ class ProfileView(APIView):
         return Response(serializer.data)
 
 
+class ClassifyNeedView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        title = request.data.get("title", "")
+        description = request.data.get("description", "")
+        if not str(title).strip() and not str(description).strip():
+            raise ValidationError("Enter a title or description before auto-detecting.")
+        result = classify_need_text(title, description)
+        return Response(result, status=status.HTTP_200_OK)
+
+
 class NeedListCreateView(generics.ListCreateAPIView):
     queryset = Need.objects.all().order_by('-created_at')
     serializer_class = NeedSerializer
@@ -40,6 +54,24 @@ class NeedListCreateView(generics.ListCreateAPIView):
         if self.request.user.role != 'resident':
             raise PermissionDenied("Only Residents can post community needs.")
         serializer.save(user=self.request.user)
+
+
+class NeedRecommendationsView(APIView):
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+
+    def get(self, request, pk):
+        need = get_object_or_404(Need, pk=pk)
+        recommendations = get_recommendations_for_need(
+            need, Resource.objects.select_related('user').all()
+        )
+        return Response(
+            {
+                "need_id": need.id,
+                "need_title": need.title,
+                "recommendations": recommendations,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class ResourceListCreateView(generics.ListCreateAPIView):

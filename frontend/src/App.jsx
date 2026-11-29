@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate } from 'react-router-dom';
 import API from './api';
+import './App.css';
 
 const CATEGORIES = [
   'Food Support',
@@ -11,37 +12,65 @@ const CATEGORIES = [
   'Skill Sharing',
 ];
 
+const SAMPLE_NEED_PROMPTS = [
+  {
+    label: 'Urgent Medical',
+    title: 'Urgent insulin needed',
+    description: 'Need insulin cartridges today for elder in Changanassery.',
+    location: 'Changanassery',
+  },
+  {
+    label: 'Flood Food Kit',
+    title: 'Emergency dry ration kit',
+    description: 'Urgent rice, dal, and drinking water needed for family today.',
+    location: 'Pathanamthitta',
+  },
+  {
+    label: 'Exam Study Help',
+    title: 'BCA & Python exam notes',
+    description: 'Looking for Python and data structures notes for upcoming semester exam.',
+    location: 'Kottayam',
+  },
+];
+
 function Navbar({ user, onLogout }) {
   return (
-    <nav className="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm mb-4">
+    <nav className="navbar navbar-expand-lg navbar-dark sahaayikha-navbar shadow-sm mb-4 py-3">
       <div className="container">
-        <Link className="navbar-brand fw-bold" to="/">Sahaayikha</Link>
-        <div className="navbar-nav me-auto">
-          <Link className="nav-link" to="/">Community Feed</Link>
+        <Link className="navbar-brand fw-bold d-flex align-items-center gap-2" to="/">
+          <span className="bg-white text-primary rounded-circle d-inline-flex align-items-center justify-content-center fw-bolder" style={{ width: '32px', height: '32px' }}>
+            S
+          </span>
+          <span>Sahaayikha</span>
+        </Link>
+        <div className="navbar-nav me-auto ms-lg-3 gap-1">
+          <Link className="nav-link fw-medium" to="/">Dashboard</Link>
           {user && (
             <>
-              <Link className="nav-link" to="/post">
-                {user.role === 'resident' ? 'Post a Need' : 'Offer Resource'}
+              <Link className="nav-link fw-medium" to="/post">
+                {user.role === 'resident' ? '+ Post a Need' : '+ Offer Resource'}
               </Link>
-              <Link className="nav-link" to="/matches">My Matches</Link>
+              <Link className="nav-link fw-medium" to="/matches">My Matches</Link>
             </>
           )}
         </div>
         <div className="d-flex align-items-center gap-2">
           {user ? (
             <>
-              <span className="badge bg-light text-primary text-uppercase">
+              <span className="badge rounded-pill bg-white text-primary text-uppercase px-3 py-2">
                 {user.role}
               </span>
-              <span className="text-white small me-2">{user.username}</span>
-              <button className="btn btn-outline-light btn-sm" onClick={onLogout}>
+              <span className="text-white fw-medium small me-2">{user.username}</span>
+              <button className="btn btn-outline-light btn-sm rounded-pill px-3" onClick={onLogout}>
                 Logout
               </button>
             </>
           ) : (
             <>
-              <Link className="btn btn-outline-light btn-sm" to="/login">Login</Link>
-              <Link className="btn btn-light btn-sm" to="/register">Register</Link>
+              <Link className="btn btn-outline-light btn-sm rounded-pill px-3" to="/login">Login</Link>
+              <Link className="btn btn-light btn-sm rounded-pill px-3 fw-semibold text-primary" to="/register">
+                Join Community
+              </Link>
             </>
           )}
         </div>
@@ -57,6 +86,9 @@ function FeedPage({ user }) {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [locationQuery, setLocationQuery] = useState('');
   const [showClosed, setShowClosed] = useState(true);
+  const [openRecsNeedId, setOpenRecsNeedId] = useState(null);
+  const [recsByNeed, setRecsByNeed] = useState({});
+  const [loadingRecsId, setLoadingRecsId] = useState(null);
 
   const loadData = async () => {
     try {
@@ -77,7 +109,7 @@ function FeedPage({ user }) {
 
   const handleMatch = async (type, id) => {
     if (!user) {
-      setMessage('Please log in first.');
+      setMessage('Please log in first to match or claim.');
       return;
     }
     try {
@@ -88,12 +120,46 @@ function FeedPage({ user }) {
           ? 'You offered help! Open My Matches to coordinate and complete.'
           : 'Resource reserved! Open My Matches to coordinate and complete.'
       );
+      setRecsByNeed({});
       loadData();
     } catch (err) {
-      const detail = err.response?.data?.detail || err.response?.data?.[0] || 'Action not allowed for your role.';
+      const detail =
+        err.response?.data?.detail ||
+        err.response?.data?.non_field_errors?.[0] ||
+        err.response?.data?.[0] ||
+        'Action not allowed for your role.';
       setMessage(detail);
     }
   };
+
+  const toggleRecommendations = async (needId) => {
+    if (openRecsNeedId === needId) {
+      setOpenRecsNeedId(null);
+      return;
+    }
+    setOpenRecsNeedId(needId);
+    if (recsByNeed[needId]) return;
+
+    setLoadingRecsId(needId);
+    try {
+      const res = await API.get(`/needs/${needId}/recommendations/`);
+      setRecsByNeed((prev) => ({ ...prev, [needId]: res.data.recommendations || [] }));
+    } catch (err) {
+      console.error(err);
+      setRecsByNeed((prev) => ({ ...prev, [needId]: [] }));
+    } finally {
+      setLoadingRecsId(null);
+    }
+  };
+
+  const clearFilters = () => {
+    setSelectedCategory('All');
+    setLocationQuery('');
+    setShowClosed(true);
+  };
+
+  const hasActiveFilters =
+    selectedCategory !== 'All' || locationQuery.trim() !== '' || !showClosed;
 
   const canOfferHelp = user && (user.role === 'helper' || user.role === 'ngo');
   const canClaimResource = user && user.role === 'resident';
@@ -103,7 +169,8 @@ function FeedPage({ user }) {
     const locOk =
       !locationQuery.trim() ||
       item.location.toLowerCase().includes(locationQuery.trim().toLowerCase()) ||
-      item.title.toLowerCase().includes(locationQuery.trim().toLowerCase());
+      item.title.toLowerCase().includes(locationQuery.trim().toLowerCase()) ||
+      (item.description || '').toLowerCase().includes(locationQuery.trim().toLowerCase());
     const statusOk = showClosed || item.status === openStatus;
     return catOk && locOk && statusOk;
   };
@@ -116,69 +183,164 @@ function FeedPage({ user }) {
   const completedCount =
     needs.filter((n) => n.status === 'fulfilled').length +
     resources.filter((r) => r.status === 'delivered').length;
+  const highUrgencyCount = needs.filter((n) => n.status === 'open' && n.urgency === 'High').length;
+
+  const categoryCounts = CATEGORIES.map((cat) => ({
+    name: cat,
+    total:
+      needs.filter((n) => n.category === cat).length +
+      resources.filter((r) => r.category === cat).length,
+  }));
+  const maxCategoryCount = Math.max(1, ...categoryCounts.map((c) => c.total));
 
   const statusBadgeClass = (status) => {
-    if (status === 'open' || status === 'available') return 'bg-success';
-    if (status === 'matched' || status === 'reserved') return 'bg-warning text-dark';
-    return 'bg-secondary';
+    if (status === 'open' || status === 'available') return 'bg-success-subtle text-success border border-success-subtle';
+    if (status === 'matched' || status === 'reserved') return 'bg-warning-subtle text-warning-emphasis border border-warning-subtle';
+    return 'bg-secondary-subtle text-secondary border border-secondary-subtle';
+  };
+
+  const urgencyBadgeClass = (urgency) => {
+    if (urgency === 'High') return 'bg-danger';
+    if (urgency === 'Low') return 'bg-info text-dark';
+    return 'bg-warning text-dark';
   };
 
   return (
     <div className="container pb-5">
-      {/* Live Impact Strip */}
+      {/* Hero Banner */}
+      <div className="hero-banner p-4 p-md-5 mb-4 shadow-sm">
+        <div className="row align-items-center g-3">
+          <div className="col-lg-8">
+            <span className="badge bg-white bg-opacity-25 text-white rounded-pill px-3 py-2 mb-2">
+              AI-Powered Mutual Aid & Resource Coordination
+            </span>
+            <h2 className="fw-bold mb-2">
+              {user ? `Welcome back, ${user.username}` : 'Connecting Local Needs with Nearby Helpers'}
+            </h2>
+            <p className="mb-0 text-white text-opacity-75">
+              Smart TF-IDF need classification and explainable weighted matching across Changanassery, Kottayam, and Pathanamthitta.
+            </p>
+          </div>
+          <div className="col-lg-4 text-lg-end">
+            {user ? (
+              <Link to="/post" className="btn btn-light btn-lg rounded-pill px-4 fw-semibold text-primary shadow-sm">
+                {user.role === 'resident' ? '+ Post a Community Need' : '+ Share a Resource'}
+              </Link>
+            ) : (
+              <Link to="/login" className="btn btn-light btn-lg rounded-pill px-4 fw-semibold text-primary shadow-sm">
+                Sign In to Participate
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* KPI Stat Cards */}
       <div className="row g-3 mb-4">
-        <div className="col-md-4">
-          <div className="card border-0 bg-light shadow-sm">
-            <div className="card-body py-3 d-flex justify-content-between align-items-center">
-              <span className="text-muted fw-semibold">Open Community Needs</span>
-              <span className="fs-4 fw-bold text-primary">{openNeedsCount}</span>
+        <div className="col-6 col-lg-3">
+          <div className="card stat-card shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small fw-semibold text-uppercase">Open Needs</div>
+              <div className="d-flex align-items-baseline justify-content-between mt-2">
+                <span className="fs-2 fw-bold text-primary">{openNeedsCount}</span>
+                <span className="badge bg-primary-subtle text-primary rounded-pill">Active</span>
+              </div>
             </div>
           </div>
         </div>
-        <div className="col-md-4">
-          <div className="card border-0 bg-light shadow-sm">
-            <div className="card-body py-3 d-flex justify-content-between align-items-center">
-              <span className="text-muted fw-semibold">Available Resources</span>
-              <span className="fs-4 fw-bold text-success">{availableResourcesCount}</span>
+        <div className="col-6 col-lg-3">
+          <div className="card stat-card shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small fw-semibold text-uppercase">Urgent Cases</div>
+              <div className="d-flex align-items-baseline justify-content-between mt-2">
+                <span className="fs-2 fw-bold text-danger">{highUrgencyCount}</span>
+                <span className="badge bg-danger-subtle text-danger rounded-pill">High Priority</span>
+              </div>
             </div>
           </div>
         </div>
-        <div className="col-md-4">
-          <div className="card border-0 bg-light shadow-sm">
-            <div className="card-body py-3 d-flex justify-content-between align-items-center">
-              <span className="text-muted fw-semibold">Fulfilled Engagements</span>
-              <span className="fs-4 fw-bold text-dark">{completedCount}</span>
+        <div className="col-6 col-lg-3">
+          <div className="card stat-card shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small fw-semibold text-uppercase">Available Supplies</div>
+              <div className="d-flex align-items-baseline justify-content-between mt-2">
+                <span className="fs-2 fw-bold text-success">{availableResourcesCount}</span>
+                <span className="badge bg-success-subtle text-success rounded-pill">Ready</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="card stat-card shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small fw-semibold text-uppercase">Fulfilled</div>
+              <div className="d-flex align-items-baseline justify-content-between mt-2">
+                <span className="fs-2 fw-bold text-dark">{completedCount}</span>
+                <span className="badge bg-secondary-subtle text-dark rounded-pill">Completed</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="card shadow-sm mb-4">
+      {/* Category Activity Overview */}
+      <div className="card stat-card shadow-sm mb-4">
         <div className="card-body">
-          <div className="row g-2 align-items-center">
-            <div className="col-md-4">
-              <select
-                className="form-select"
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
+          <div className="d-flex justify-content-between align-items-center mb-3">
+            <h6 className="fw-bold mb-0">Community Activity by Category</h6>
+            <span className="small text-muted">Click any category pill below to filter</span>
+          </div>
+          <div className="row g-2 mb-3">
+            {categoryCounts.map((cat) => (
+              <div className="col-6 col-md-4 col-lg-2" key={cat.name}>
+                <div className="p-2 rounded bg-light border">
+                  <div className="d-flex justify-content-between small fw-semibold mb-1">
+                    <span className="text-truncate">{cat.name}</span>
+                    <span>{cat.total}</span>
+                  </div>
+                  <div className="progress" style={{ height: '5px' }}>
+                    <div
+                      className="progress-bar bg-primary"
+                      style={{ width: `${Math.round((cat.total / maxCategoryCount) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Interactive Category Pills + Search */}
+          <div className="d-flex flex-wrap gap-2 mb-3">
+            <button
+              type="button"
+              className={`btn btn-sm category-pill ${selectedCategory === 'All' ? 'btn-primary' : 'btn-outline-secondary'}`}
+              onClick={() => setSelectedCategory('All')}
+            >
+              All Categories
+            </button>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`btn btn-sm category-pill ${selectedCategory === cat ? 'btn-primary' : 'btn-outline-secondary'}`}
+                onClick={() => setSelectedCategory(cat)}
               >
-                <option value="All">All Categories</option>
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </div>
-            <div className="col-md-5">
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="row g-2 align-items-center">
+            <div className="col-md-7">
               <input
                 type="text"
                 className="form-control"
-                placeholder="Search by location (e.g., Kottayam) or keyword..."
+                placeholder="Search by area (e.g., Changanassery, Kottayam) or keyword..."
                 value={locationQuery}
                 onChange={(e) => setLocationQuery(e.target.value)}
               />
             </div>
-            <div className="col-md-3 d-flex justify-content-md-end">
+            <div className="col-md-3">
               <div className="form-check">
                 <input
                   id="showClosedCheck"
@@ -192,83 +354,179 @@ function FeedPage({ user }) {
                 </label>
               </div>
             </div>
+            <div className="col-md-2 d-flex justify-content-md-end">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary w-100"
+                onClick={clearFilters}
+                disabled={!hasActiveFilters}
+              >
+                Clear Filters
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
       {message && (
-        <div className="alert alert-info alert-dismissible fade show">
+        <div className="alert alert-info alert-dismissible fade show shadow-sm">
           {message}
           <button type="button" className="btn-close" onClick={() => setMessage('')} />
         </div>
       )}
 
+      {/* Main Two-Column Feed */}
       <div className="row g-4">
-        <div className="col-md-6">
-          <h4 className="mb-3">Community Needs ({filteredNeeds.length})</h4>
+        <div className="col-lg-6">
+          <div className="d-flex justify-content-between align-items-center mb-3">
+            <h4 className="fw-bold mb-0">Community Needs</h4>
+            <span className="badge rounded-pill bg-primary px-3 py-2">{filteredNeeds.length}</span>
+          </div>
           {filteredNeeds.length === 0 ? (
-            <p className="text-muted">No matching community needs found.</p>
+            <div className="alert alert-light border rounded-4">
+              No matching community needs found.{' '}
+              {hasActiveFilters && (
+                <button className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>
+                  Reset filters
+                </button>
+              )}
+            </div>
           ) : (
-            filteredNeeds.map((item) => (
-              <div className="card mb-3 shadow-sm" key={item.id}>
-                <div className="card-body">
-                  <div className="d-flex justify-content-between align-items-start">
-                    <h5 className="card-title mb-1">{item.title}</h5>
-                    <span className="badge bg-warning text-dark">{item.urgency}</span>
-                  </div>
-                  <p className="card-text mt-2">{item.description}</p>
-                  <p className="small text-muted mb-2">
-                    <strong>{item.category}</strong> • {item.location} • Posted by{' '}
-                    <strong>{item.username || 'Resident'}</strong>
-                  </p>
-                  <div className="d-flex justify-content-between align-items-center">
-                    <span className={`badge ${statusBadgeClass(item.status)} text-uppercase`}>
-                      {item.status}
-                    </span>
-                    {item.status === 'open' && canOfferHelp && item.user !== user.id && (
-                      <button
-                        className="btn btn-sm btn-success"
-                        onClick={() => handleMatch('need', item.id)}
-                      >
-                        Offer Help
-                      </button>
+            filteredNeeds.map((item) => {
+              const isOpenRecs = openRecsNeedId === item.id;
+              return (
+                <div
+                  className={`card listing-card urgency-border-${item.urgency || 'Medium'} mb-3 shadow-sm`}
+                  key={item.id}
+                >
+                  <div className="card-body">
+                    <div className="d-flex justify-content-between align-items-start gap-2">
+                      <h5 className="card-title fw-bold mb-1">{item.title}</h5>
+                      <span className={`badge rounded-pill ${urgencyBadgeClass(item.urgency)}`}>
+                        {item.urgency} Urgency
+                      </span>
+                    </div>
+                    <p className="card-text text-secondary mt-2">{item.description}</p>
+                    <div className="d-flex flex-wrap gap-2 small text-muted mb-3">
+                      <span className="badge bg-light text-dark border">{item.category}</span>
+                      <span>Area: <strong>{item.location}</strong></span>
+                      <span>• By <strong>{item.username || 'Resident'}</strong></span>
+                    </div>
+                    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                      <span className={`badge rounded-pill ${statusBadgeClass(item.status)} text-uppercase`}>
+                        {item.status}
+                      </span>
+                      <div className="d-flex gap-2">
+                        <button
+                          type="button"
+                          className={`btn btn-sm rounded-pill px-3 ${isOpenRecs ? 'btn-secondary' : 'btn-outline-primary'}`}
+                          onClick={() => toggleRecommendations(item.id)}
+                        >
+                          {isOpenRecs ? 'Hide Matches' : 'Recommended Matches'}
+                        </button>
+                        {item.status === 'open' && canOfferHelp && item.user !== user.id && (
+                          <button
+                            className="btn btn-sm btn-success rounded-pill px-3"
+                            onClick={() => handleMatch('need', item.id)}
+                          >
+                            Offer Help
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isOpenRecs && (
+                      <div className="mt-3 pt-3 border-top bg-light rounded-3 p-3">
+                        <div className="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2">
+                          <span className="small fw-bold text-primary">Explainable Match Suggestions</span>
+                          <span className="small text-muted">Cat 40% • Loc 30% • Urg 20% • Avail/Rating 10%</span>
+                        </div>
+                        {loadingRecsId === item.id ? (
+                          <div className="small text-muted">Calculating weighted match scores...</div>
+                        ) : (recsByNeed[item.id] || []).length === 0 ? (
+                          <div className="small text-muted">No matching available resources found yet.</div>
+                        ) : (
+                          (recsByNeed[item.id] || []).map((rec) => (
+                            <div className="border rounded-3 bg-white p-3 mb-2 small shadow-sm" key={rec.resource_id}>
+                              <div className="d-flex justify-content-between align-items-center mb-1">
+                                <strong className="fs-6">{rec.title}</strong>
+                                <span className="badge rounded-pill bg-primary">{rec.match_score}% Match</span>
+                              </div>
+                              <div className="progress mb-2" style={{ height: '6px' }}>
+                                <div
+                                  className="progress-bar bg-primary"
+                                  style={{ width: `${rec.match_score}%` }}
+                                />
+                              </div>
+                              <div className="text-muted mb-2">
+                                Helper: <strong>{rec.provider_username}</strong> • Area: <strong>{rec.location}</strong> • Qty: {rec.quantity}
+                              </div>
+                              <ul className="mb-2 ps-3 text-secondary">
+                                {rec.reasons.map((r, idx) => (
+                                  <li key={idx}>{r}</li>
+                                ))}
+                              </ul>
+                              {canClaimResource && item.status === 'open' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-success rounded-pill px-3"
+                                  onClick={() => handleMatch('resource', rec.resource_id)}
+                                >
+                                  Claim This Resource
+                                </button>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
-        <div className="col-md-6">
-          <h4 className="mb-3">Available Resources ({filteredResources.length})</h4>
+        <div className="col-lg-6">
+          <div className="d-flex justify-content-between align-items-center mb-3">
+            <h4 className="fw-bold mb-0">Available Resources</h4>
+            <span className="badge rounded-pill bg-success px-3 py-2">{filteredResources.length}</span>
+          </div>
           {filteredResources.length === 0 ? (
-            <p className="text-muted">No matching resources found.</p>
+            <div className="alert alert-light border rounded-4">
+              No matching resources found.{' '}
+              {hasActiveFilters && (
+                <button className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>
+                  Reset filters
+                </button>
+              )}
+            </div>
           ) : (
             filteredResources.map((item) => (
-              <div className="card mb-3 shadow-sm" key={item.id}>
+              <div className="card listing-card resource-border mb-3 shadow-sm" key={item.id}>
                 <div className="card-body">
-                  <div className="d-flex justify-content-between align-items-start">
-                    <h5 className="card-title mb-1">{item.title}</h5>
+                  <div className="d-flex justify-content-between align-items-start gap-2">
+                    <h5 className="card-title fw-bold mb-1">{item.title}</h5>
                     <div className="d-flex gap-1">
                       {item.user_role === 'ngo' && (
-                        <span className="badge bg-info text-dark">NGO</span>
+                        <span className="badge rounded-pill bg-info text-dark">NGO Verified</span>
                       )}
-                      <span className="badge bg-secondary">{item.category}</span>
+                      <span className="badge rounded-pill bg-secondary">{item.category}</span>
                     </div>
                   </div>
-                  <p className="card-text mt-2">{item.description}</p>
-                  <p className="small text-muted mb-2">
-                    Qty: <strong>{item.quantity}</strong> • {item.location} • Shared by{' '}
-                    <strong>{item.username || 'Helper'}</strong>
-                  </p>
+                  <p className="card-text text-secondary mt-2">{item.description}</p>
+                  <div className="d-flex flex-wrap gap-2 small text-muted mb-3">
+                    <span className="badge bg-light text-dark border">Qty: {item.quantity}</span>
+                    <span>Area: <strong>{item.location}</strong></span>
+                    <span>• Shared by <strong>{item.username || 'Helper'}</strong></span>
+                  </div>
                   <div className="d-flex justify-content-between align-items-center">
-                    <span className={`badge ${statusBadgeClass(item.status)} text-uppercase`}>
+                    <span className={`badge rounded-pill ${statusBadgeClass(item.status)} text-uppercase`}>
                       {item.status}
                     </span>
                     {item.status === 'available' && canClaimResource && item.user !== user.id && (
                       <button
-                        className="btn btn-sm btn-primary"
+                        className="btn btn-sm btn-primary rounded-pill px-3"
                         onClick={() => handleMatch('resource', item.id)}
                       >
                         Claim Resource
@@ -314,34 +572,34 @@ function MatchesPage() {
 
   return (
     <div className="container pb-5">
-      <h3 className="mb-3">My Matches & Coordination</h3>
+      <h3 className="fw-bold mb-3">My Matches & Coordination</h3>
       {msg && <div className="alert alert-success">{msg}</div>}
       {matches.length === 0 ? (
-        <div className="alert alert-light border">
-          No matches yet. Offer help on a Need or claim an Available Resource from the Community Feed.
+        <div className="alert alert-light border rounded-4">
+          No matches yet. Offer help on a Need or claim an Available Resource from the Dashboard.
         </div>
       ) : (
         <div className="row g-3">
           {matches.map((m) => (
             <div className="col-md-6" key={m.id}>
-              <div className="card shadow-sm h-100">
+              <div className="card listing-card shadow-sm h-100">
                 <div className="card-body">
                   <div className="d-flex justify-content-between align-items-start mb-2">
                     <div>
                       <span className="badge bg-light text-dark border me-2">
                         {m.need ? 'Need Fulfillment' : 'Resource Claim'}
                       </span>
-                      <h5 className="card-title mt-1 mb-0">{m.item_title}</h5>
+                      <h5 className="card-title fw-bold mt-2 mb-0">{m.item_title}</h5>
                     </div>
-                    <span className={`badge text-uppercase ${m.status === 'completed' ? 'bg-success' : 'bg-primary'}`}>
+                    <span className={`badge rounded-pill text-uppercase ${m.status === 'completed' ? 'bg-success' : 'bg-primary'}`}>
                       {m.status}
                     </span>
                   </div>
-                  <p className="small text-muted mb-2">
-                    {m.item_category} • Location: <strong>{m.item_location}</strong>
+                  <p className="small text-muted mb-3">
+                    {m.item_category} • Area: <strong>{m.item_location}</strong>
                   </p>
-                  <div className="bg-light rounded p-2 small mb-3">
-                    <div>
+                  <div className="bg-light rounded-3 p-3 small mb-3">
+                    <div className="mb-1">
                       <strong>Posted by:</strong> {m.owner_username}{' '}
                       {m.owner_email && <span>({m.owner_email})</span>}
                     </div>
@@ -352,7 +610,7 @@ function MatchesPage() {
                   </div>
                   {m.status !== 'completed' && (
                     <button
-                      className="btn btn-sm btn-outline-success"
+                      className="btn btn-sm btn-success rounded-pill px-3"
                       onClick={() => markComplete(m.id)}
                     >
                       Mark Completed
@@ -388,31 +646,36 @@ function LoginPage({ onLogin }) {
   };
 
   return (
-    <div className="container" style={{ maxWidth: '420px' }}>
-      <h3 className="mb-3">Login to Sahaayikha</h3>
-      {error && <div className="alert alert-danger">{error}</div>}
-      <form onSubmit={handleSubmit}>
-        <div className="mb-3">
-          <label className="form-label">Username</label>
-          <input
-            className="form-control"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
-        </div>
-        <div className="mb-3">
-          <label className="form-label">Password</label>
-          <input
-            type="password"
-            className="form-control"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </div>
-        <button className="btn btn-primary w-100" type="submit">Login</button>
-      </form>
+    <div className="container" style={{ maxWidth: '440px' }}>
+      <div className="card stat-card shadow-sm p-4">
+        <h3 className="fw-bold mb-1">Welcome Back</h3>
+        <p className="text-muted small mb-4">Sign in to your Sahaayikha account</p>
+        {error && <div className="alert alert-danger">{error}</div>}
+        <form onSubmit={handleSubmit}>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Username</label>
+            <input
+              className="form-control"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+          </div>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Password</label>
+            <input
+              type="password"
+              className="form-control"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
+          <button className="btn btn-primary w-100 rounded-pill py-2 fw-semibold" type="submit">
+            Login
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
@@ -444,52 +707,57 @@ function RegisterPage() {
   };
 
   return (
-    <div className="container" style={{ maxWidth: '420px' }}>
-      <h3 className="mb-3">Create Account</h3>
-      {statusMsg && <div className="alert alert-info">{statusMsg}</div>}
-      <form onSubmit={handleSubmit}>
-        <div className="mb-3">
-          <label className="form-label">Username</label>
-          <input
-            className="form-control"
-            value={form.username}
-            onChange={(e) => setForm({ ...form, username: e.target.value })}
-            required
-          />
-        </div>
-        <div className="mb-3">
-          <label className="form-label">Email (for match coordination)</label>
-          <input
-            type="email"
-            className="form-control"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-          />
-        </div>
-        <div className="mb-3">
-          <label className="form-label">Role</label>
-          <select
-            className="form-select"
-            value={form.role}
-            onChange={(e) => setForm({ ...form, role: e.target.value })}
-          >
-            <option value="resident">Resident (Request Needs & Claim Resources)</option>
-            <option value="helper">Helper (Offer Resources & Help Needs)</option>
-            <option value="ngo">NGO (Bulk Relief & Community Support)</option>
-          </select>
-        </div>
-        <div className="mb-3">
-          <label className="form-label">Password</label>
-          <input
-            type="password"
-            className="form-control"
-            value={form.password}
-            onChange={(e) => setForm({ ...form, password: e.target.value })}
-            required
-          />
-        </div>
-        <button className="btn btn-success w-100" type="submit">Register</button>
-      </form>
+    <div className="container" style={{ maxWidth: '460px' }}>
+      <div className="card stat-card shadow-sm p-4">
+        <h3 className="fw-bold mb-1">Create Account</h3>
+        <p className="text-muted small mb-4">Join Sahaayikha as a Resident, Helper, or NGO</p>
+        {statusMsg && <div className="alert alert-info">{statusMsg}</div>}
+        <form onSubmit={handleSubmit}>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Username</label>
+            <input
+              className="form-control"
+              value={form.username}
+              onChange={(e) => setForm({ ...form, username: e.target.value })}
+              required
+            />
+          </div>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Email</label>
+            <input
+              type="email"
+              className="form-control"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+            />
+          </div>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Role</label>
+            <select
+              className="form-select"
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+            >
+              <option value="resident">Resident (Request Needs & Claim Resources)</option>
+              <option value="helper">Helper (Offer Resources & Help Needs)</option>
+              <option value="ngo">NGO (Bulk Relief & Community Support)</option>
+            </select>
+          </div>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Password</label>
+            <input
+              type="password"
+              className="form-control"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              required
+            />
+          </div>
+          <button className="btn btn-success w-100 rounded-pill py-2 fw-semibold" type="submit">
+            Register
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
@@ -503,6 +771,38 @@ function PostItemPage({ user }) {
   const [quantity, setQuantity] = useState('1');
   const [location, setLocation] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [detecting, setDetecting] = useState(false);
+
+  const applySamplePrompt = (sample) => {
+    setTitle(sample.title);
+    setDescription(sample.description);
+    setLocation(sample.location);
+    setFeedback(`Loaded "${sample.label}" sample — click Auto-Detect Category & Urgency to test.`);
+  };
+
+  const handleAutoDetect = async () => {
+    if (!title.trim() && !description.trim()) {
+      setFeedback('Enter a title or description first so the AI model can classify it.');
+      return;
+    }
+    setDetecting(true);
+    setFeedback('');
+    try {
+      const res = await API.post('/classify-need/', { title, description });
+      if (CATEGORIES.includes(res.data.category)) {
+        setCategory(res.data.category);
+      }
+      if (['Low', 'Medium', 'High'].includes(res.data.urgency)) {
+        setUrgency(res.data.urgency);
+      }
+      const pct = Math.round((res.data.confidence || 0) * 100);
+      setFeedback(`Auto-detected: ${res.data.category} (${pct}% confidence) • Urgency: ${res.data.urgency}`);
+    } catch (err) {
+      setFeedback(err.response?.data?.detail || 'Could not run auto-detection.');
+    } finally {
+      setDetecting(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -525,57 +825,95 @@ function PostItemPage({ user }) {
   };
 
   return (
-    <div className="container" style={{ maxWidth: '540px' }}>
-      <h3 className="mb-3">
-        {isResident ? 'Post a Community Need' : 'Share an Available Resource'}
-      </h3>
-      {feedback && <div className="alert alert-info">{feedback}</div>}
-      <form onSubmit={handleSubmit}>
-        <div className="mb-3">
-          <label className="form-label">Title</label>
-          <input className="form-control" value={title} onChange={(e) => setTitle(e.target.value)} required />
-        </div>
-        <div className="mb-3">
-          <label className="form-label">Category</label>
-          <select className="form-select" value={category} onChange={(e) => setCategory(e.target.value)}>
-            {CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>{cat}</option>
-            ))}
-          </select>
-        </div>
-        {isResident ? (
+    <div className="container" style={{ maxWidth: '580px' }}>
+      <div className="card stat-card shadow-sm p-4">
+        <h3 className="fw-bold mb-1">
+          {isResident ? 'Post a Community Need' : 'Share an Available Resource'}
+        </h3>
+        <p className="text-muted small mb-3">
+          {isResident
+            ? 'Describe what you need and let our AI model auto-detect the category and urgency.'
+            : 'List supplies or skills you can share with residents in your area.'}
+        </p>
+        {isResident && (
           <div className="mb-3">
-            <label className="form-label">Urgency</label>
-            <select className="form-select" value={urgency} onChange={(e) => setUrgency(e.target.value)}>
-              <option value="Low">Low</option>
-              <option value="Medium">Medium</option>
-              <option value="High">High</option>
-            </select>
-          </div>
-        ) : (
-          <div className="mb-3">
-            <label className="form-label">Quantity</label>
-            <input className="form-control" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+            <div className="small text-muted mb-1">Quick demo presets:</div>
+            <div className="d-flex flex-wrap gap-2">
+              {SAMPLE_NEED_PROMPTS.map((sample) => (
+                <button
+                  key={sample.label}
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary rounded-pill"
+                  onClick={() => applySamplePrompt(sample)}
+                >
+                  {sample.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
-        <div className="mb-3">
-          <label className="form-label">Location</label>
-          <input className="form-control" value={location} onChange={(e) => setLocation(e.target.value)} required />
-        </div>
-        <div className="mb-3">
-          <label className="form-label">Description</label>
-          <textarea
-            className="form-control"
-            rows="3"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            required
-          />
-        </div>
-        <button className="btn btn-primary w-100" type="submit">
-          {isResident ? 'Post Need' : 'Offer Resource'}
-        </button>
-      </form>
+        {feedback && <div className="alert alert-info">{feedback}</div>}
+        <form onSubmit={handleSubmit}>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Title</label>
+            <input className="form-control" value={title} onChange={(e) => setTitle(e.target.value)} required />
+          </div>
+          <div className="mb-3">
+            <label className="form-label fw-medium">Description</label>
+            <textarea
+              className="form-control"
+              rows="3"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              required
+            />
+          </div>
+          {isResident && (
+            <div className="mb-3 d-flex justify-content-end">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-primary rounded-pill px-3"
+                onClick={handleAutoDetect}
+                disabled={detecting}
+              >
+                {detecting ? 'Detecting...' : 'Auto-Detect Category & Urgency'}
+              </button>
+            </div>
+          )}
+          <div className="row g-3 mb-3">
+            <div className="col-md-6">
+              <label className="form-label fw-medium">Category</label>
+              <select className="form-select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+            {isResident ? (
+              <div className="col-md-6">
+                <label className="form-label fw-medium">Urgency</label>
+                <select className="form-select" value={urgency} onChange={(e) => setUrgency(e.target.value)}>
+                  <option value="Low">Low</option>
+                  <option value="Medium">Medium</option>
+                  <option value="High">High</option>
+                </select>
+              </div>
+            ) : (
+              <div className="col-md-6">
+                <label className="form-label fw-medium">Quantity</label>
+                <input className="form-control" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+              </div>
+            )}
+          </div>
+          <div className="mb-4">
+            <label className="form-label fw-medium">Approximate Area / Location</label>
+            <input className="form-control" value={location} onChange={(e) => setLocation(e.target.value)} required />
+          </div>
+          <button className="btn btn-primary w-100 rounded-pill py-2 fw-semibold" type="submit">
+            {isResident ? 'Post Need' : 'Offer Resource'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
