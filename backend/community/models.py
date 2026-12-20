@@ -1,75 +1,177 @@
-from django.db import models
 from django.conf import settings
+from django.db import models
+from django.utils import timezone
 
-CATEGORY_CHOICES = (
+CATEGORY_CHOICES = [
     ('Food Support', 'Food Support'),
     ('Education Support', 'Education Support'),
     ('Medical Support', 'Medical Support'),
     ('Clothing', 'Clothing'),
     ('Transport', 'Transport'),
     ('Skill Sharing', 'Skill Sharing'),
-)
+    ('General', 'General'),
+]
 
-URGENCY_CHOICES = (
+URGENCY_CHOICES = [
     ('Low', 'Low'),
     ('Medium', 'Medium'),
     ('High', 'High'),
-)
+]
+
+NEED_STATUS_CHOICES = [
+    ('open', 'Open'),
+    ('matched', 'Matched'),
+    ('fulfilled', 'Fulfilled'),
+]
+
+RESOURCE_STATUS_CHOICES = [
+    ('available', 'Available'),
+    ('reserved', 'Reserved'),
+    ('fulfilled', 'Fulfilled'),
+    ('delivered', 'Delivered'),
+]
+
+MATCH_STATUS_CHOICES = [
+    ('pending', 'Pending'),
+    ('accepted', 'Accepted'),
+    ('completed', 'Completed'),
+    ('rejected', 'Rejected'),
+]
+
+DELIVERY_STAGE_CHOICES = [
+    ('awaiting_pickup', 'Awaiting Pickup'),
+    ('in_transit', 'In Transit'),
+    ('out_for_handover', 'Out for Handover'),
+    ('delivered', 'Delivered'),
+]
+
 
 class Need(models.Model):
-    STATUS_CHOICES = (
-        ('open', 'Open'),
-        ('matched', 'Matched'),
-        ('completed', 'Completed'),
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='needs',
     )
-
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='needs')
-    title = models.CharField(max_length=150)
+    title = models.CharField(max_length=200)
     description = models.TextField()
-    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='Food Support')
-    urgency = models.CharField(max_length=20, choices=URGENCY_CHOICES, default='Medium')
+    category = models.CharField(max_length=64, choices=CATEGORY_CHOICES, default='General')
+    urgency = models.CharField(max_length=16, choices=URGENCY_CHOICES, default='Medium')
     location = models.CharField(max_length=120)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    status = models.CharField(max_length=20, choices=NEED_STATUS_CHOICES, default='open')
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.title} ({self.category} - {self.urgency})"
+        return f"{self.title} ({self.status})"
+
 
 class Resource(models.Model):
-    STATUS_CHOICES = (
-        ('available', 'Available'),
-        ('reserved', 'Reserved'),
-        ('fulfilled', 'Fulfilled'),
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='resources',
     )
-
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='resources')
-    title = models.CharField(max_length=150)
+    title = models.CharField(max_length=200)
     description = models.TextField()
-    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default='Food Support')
-    quantity = models.CharField(max_length=80, blank=True, default='1')
-    availability = models.CharField(max_length=100, default='Available today')
+    category = models.CharField(max_length=64, choices=CATEGORY_CHOICES, default='General')
+    quantity = models.CharField(max_length=64, default='1')
     location = models.CharField(max_length=120)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='available')
+    status = models.CharField(max_length=20, choices=RESOURCE_STATUS_CHOICES, default='available')
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.title} ({self.category} - {self.location})"
+        return f"{self.title} ({self.status})"
+
 
 class Match(models.Model):
-    STATUS_CHOICES = (
-        ('pending', 'Pending'),
-        ('accepted', 'Accepted'),
-        ('completed', 'Completed'),
-        ('cancelled', 'Cancelled'),
+    need = models.ForeignKey(
+        Need,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='matches',
     )
+    resource = models.ForeignKey(
+        Resource,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='matches',
+    )
+    helper = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='matches',
+    )
+    status = models.CharField(max_length=20, choices=MATCH_STATUS_CHOICES, default='pending')
+    delivery_stage = models.CharField(
+        max_length=32,
+        choices=DELIVERY_STAGE_CHOICES,
+        default='awaiting_pickup',
+    )
+    handover_note = models.CharField(max_length=255, blank=True, default='')
+    handover_updated_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
-    need = models.ForeignKey(Need, on_delete=models.CASCADE, related_name='matches', null=True, blank=True)
-    resource = models.ForeignKey(Resource, on_delete=models.CASCADE, related_name='matches', null=True, blank=True)
-    helper = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='helped_matches')
-    message = models.TextField(blank=True)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    def set_delivery_stage(self, stage, note=None):
+        self.delivery_stage = stage
+        if note is not None:
+            self.handover_note = note
+        self.handover_updated_at = timezone.now()
+        if stage == 'delivered':
+            self.status = 'completed'
+            if self.need and self.need.status != 'fulfilled':
+                self.need.status = 'fulfilled'
+                self.need.save(update_fields=['status'])
+            if self.resource and self.resource.status not in {'fulfilled', 'delivered'}:
+                self.resource.status = 'delivered'
+                self.resource.save(update_fields=['status'])
+        self.save()
+
+    def __str__(self):
+        target = self.need.title if self.need else (self.resource.title if self.resource else f"Match #{self.pk}")
+        return f"{target} - {self.status}"
+
+
+class MatchMessage(models.Model):
+    match = models.ForeignKey(
+        Match,
+        on_delete=models.CASCADE,
+        related_name='messages',
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='match_messages',
+    )
+    content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        target = self.need.title if self.need else (self.resource.title if self.resource else "Item")
-        return f"Match: {self.helper.username} -> {target} ({self.status})"
+        return f"Message #{self.pk} on Match #{self.match_id}"
+
+
+class MatchRating(models.Model):
+    match = models.ForeignKey(
+        Match,
+        on_delete=models.CASCADE,
+        related_name='ratings',
+    )
+    rater = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='given_ratings',
+    )
+    rated_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='received_ratings',
+    )
+    stars = models.PositiveSmallIntegerField()
+    feedback = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('match', 'rater')
+
+    def __str__(self):
+        return f"{self.stars}/5 for {self.rated_user}"

@@ -1,82 +1,91 @@
-URGENCY_POINTS = {
-    "High": 20,
-    "Medium": 12,
-    "Low": 5,
-}
+from django.db.models import Avg
+from .models import MatchRating
 
 
-def score_resource_for_need(need, resource):
-    score = 0
-    reasons = []
+def _normalize_loc(value):
+    return (value or '').strip().lower()
 
-    # 1. Category (40%)
-    if need.category and resource.category and need.category.lower() == resource.category.lower():
-        score += 40
-        reasons.append(f"Category match: {resource.category} (+40%)")
 
-    # 2. Location (30%)
-    need_loc = (need.location or "").strip().lower()
-    res_loc = (resource.location or "").strip().lower()
-    if need_loc and res_loc:
-        if need_loc == res_loc:
-            score += 30
-            reasons.append(f"Exact area match: {resource.location} (+30%)")
-        elif need_loc in res_loc or res_loc in need_loc:
-            score += 20
-            reasons.append(f"Nearby area match: {resource.location} (+20%)")
+def _get_user_rating_summary(user_id):
+    agg = MatchRating.objects.filter(rated_user_id=user_id).aggregate(
+        avg_stars=Avg('stars'),
+    )
+    count = MatchRating.objects.filter(rated_user_id=user_id).count()
+    avg_stars = round(float(agg['avg_stars']), 1) if agg['avg_stars'] is not None else None
+    return avg_stars, count
 
-    # 3. Urgency (20%)
-    urgency_pts = URGENCY_POINTS.get(need.urgency, 10)
-    score += urgency_pts
-    reasons.append(f"Need urgency ({need.urgency or 'Medium'}): +{urgency_pts}%")
 
-    # 4. Availability & Rating (10%)
-    avail_pts = 0
-    if resource.status == "available":
-        avail_pts += 6
-        reasons.append("Resource currently available (+6%)")
-
-    provider_rating = getattr(resource.user, "rating", None)
-    if provider_rating is not None:
-        try:
-            rating_val = float(provider_rating)
-            if rating_val >= 4.0:
-                avail_pts += 4
-                reasons.append(f"High provider rating ({rating_val:.1f}/5) (+4%)")
-            elif rating_val >= 2.5:
-                avail_pts += 2
-                reasons.append(f"Moderate provider rating ({rating_val:.1f}/5) (+2%)")
-        except (TypeError, ValueError):
-            pass
-
-    score += avail_pts
-    final_score = min(100, score)
-
-    return {
-        "resource_id": resource.id,
-        "title": resource.title,
-        "description": resource.description,
-        "category": resource.category,
-        "quantity": resource.quantity,
-        "location": resource.location,
-        "status": resource.status,
-        "provider_username": resource.user.username if resource.user else "Helper",
-        "provider_role": getattr(resource.user, "role", "helper"),
-        "match_score": final_score,
-        "reasons": reasons,
+def get_recommendations_for_need(need, candidate_resources):
+    urgency_weights = {
+        'High': 1.0,
+        'Medium': 0.65,
+        'Low': 0.35,
     }
+    urgency_factor = urgency_weights.get(need.urgency, 0.5)
+    need_loc = _normalize_loc(need.location)
+    recommendations = []
 
-
-def get_recommendations_for_need(need, resources_queryset, limit=3):
-    scored = []
-    for res in resources_queryset:
-        if res.status != "available":
+    for res in candidate_resources:
+        if getattr(res, 'status', 'available') != 'available':
             continue
-        if need.user_id and res.user_id == need.user_id:
-            continue
-        item = score_resource_for_need(need, res)
-        if item["match_score"] > 0:
-            scored.append(item)
 
-    scored.sort(key=lambda x: x["match_score"], reverse=True)
-    return scored[:limit]
+        reasons = []
+
+        # 1. Category match (40%)
+        if res.category == need.category:
+            cat_score = 1.0
+            reasons.append(f"Exact category match: {res.category}")
+        else:
+            cat_score = 0.15
+            reasons.append(f"Different category ({res.category} vs {need.category})")
+
+        # 2. Location proximity / match (30%)
+        res_loc = _normalize_loc(res.location)
+        if need_loc and res_loc == need_loc:
+            loc_score = 1.0
+            reasons.append(f"Same area match: {res.location}")
+        elif need_loc and (need_loc in res_loc or res_loc in need_loc):
+            loc_score = 0.7
+            reasons.append(f"Nearby area match: {res.location}")
+        else:
+            loc_score = 0.25
+            reasons.append(f"Area: {res.location} (target: {need.location})")
+
+        # 3. Urgency alignment (20%)
+        urg_score = urgency_factor
+        reasons.append(f"Need urgency weight applied: {need.urgency}")
+
+        # 4. Availability & Live Rating (10%)
+        avg_stars, rating_count = _get_user_rating_summary(res.user_id)
+        avail_component = 0.5
+        if avg_stars is not None:
+            rating_component = max(0.0, min(1.0, (avg_stars - 1.0) / 4.0))
+            avail_rating_score = 0.4 * avail_component + 0.6 * rating_component
+            reasons.append(
+                f"Live provider rating: {avg_stars}/5 ({rating_count} review{'s' if rating_count != 1 else ''})"
+            )
+        else:
+            avail_rating_score = avail_component
+            reasons.append("Available now (new provider, baseline rating applied)")
+
+        total_score = round(
+            (0.40 * cat_score + 0.30 * loc_score + 0.20 * urg_score + 0.10 * avail_rating_score) * 100
+        )
+
+        provider = getattr(res, 'user', None)
+        recommendations.append({
+            'resource_id': res.id,
+            'title': res.title,
+            'category': res.category,
+            'location': res.location,
+            'quantity': res.quantity,
+            'provider_id': res.user_id,
+            'provider_username': provider.username if provider else 'Helper',
+            'provider_rating': avg_stars,
+            'provider_rating_count': rating_count,
+            'match_score': total_score,
+            'reasons': reasons,
+        })
+
+    recommendations.sort(key=lambda x: x['match_score'], reverse=True)
+    return recommendations[:5]

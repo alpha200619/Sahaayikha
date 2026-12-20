@@ -33,6 +33,271 @@ const SAMPLE_NEED_PROMPTS = [
   },
 ];
 
+const HANDOVER_STEPS = [
+  { key: 'awaiting_pickup', label: 'Awaiting Pickup' },
+  { key: 'in_transit', label: 'In Transit' },
+  { key: 'out_for_handover', label: 'Out for Handover' },
+  { key: 'delivered', label: 'Delivered' },
+];
+
+function HandoverTracker({ match, onUpdated }) {
+  const [note, setNote] = useState(match.handover_note || '');
+  const [busy, setBusy] = useState(false);
+  const [msgError, setMsgError] = useState('');
+
+  useEffect(() => {
+    setNote(match.handover_note || '');
+  }, [match.handover_note]);
+
+  const activeIndex = Math.max(
+    0,
+    HANDOVER_STEPS.findIndex((s) => s.key === match.delivery_stage)
+  );
+  const progressPct = Math.round(((activeIndex + 1) / HANDOVER_STEPS.length) * 100);
+
+  const pushStage = async (stageKey) => {
+    setBusy(true);
+    setMsgError('');
+    try {
+      const res = await API.post(`/matches/${match.id}/delivery-stage/`, {
+        delivery_stage: stageKey,
+        handover_note: note,
+      });
+      if (onUpdated) onUpdated(res.data);
+    } catch (err) {
+      setMsgError(err.response?.data?.error || 'Unable to update delivery stage.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 p-3 rounded border bg-light">
+      <div className="d-flex justify-content-between align-items-center mb-2">
+        <span className="fw-semibold small">Handover Tracker</span>
+        <span className="badge rounded-pill bg-primary">
+          {match.delivery_stage_label || 'Awaiting Pickup'}
+        </span>
+      </div>
+
+      <div className="progress mb-2" style={{ height: '6px' }}>
+        <div
+          className="progress-bar bg-primary"
+          role="progressbar"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+
+      <div className="d-flex flex-wrap gap-1 mb-2">
+        {HANDOVER_STEPS.map((step) => (
+          <button
+            key={step.key}
+            type="button"
+            disabled={busy}
+            onClick={() => pushStage(step.key)}
+            className={`btn btn-sm rounded-pill ${
+              match.delivery_stage === step.key
+                ? 'btn-dark'
+                : 'btn-outline-secondary'
+            }`}
+          >
+            {step.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="input-group input-group-sm">
+        <input
+          type="text"
+          className="form-control"
+          placeholder="Add handover note (e.g., Left at main gate)"
+          maxLength={255}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn btn-outline-primary"
+          disabled={busy}
+          onClick={() => pushStage(match.delivery_stage || 'awaiting_pickup')}
+        >
+          {busy ? 'Saving...' : 'Update Note'}
+        </button>
+      </div>
+
+      {match.handover_note && (
+        <div className="small text-muted mt-1">
+          Note: <em>"{match.handover_note}"</em>
+        </div>
+      )}
+
+      {match.handover_updated_at && (
+        <div className="small text-muted">
+          Updated: {new Date(match.handover_updated_at).toLocaleString()}
+        </div>
+      )}
+
+      {msgError && <div className="small text-danger mt-1">{msgError}</div>}
+    </div>
+  );
+}
+
+function MatchChat({ matchId, currentUser }) {
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const loadMessages = async () => {
+    setLoading(true);
+    try {
+      const res = await API.get(`/matches/${matchId}/messages/`);
+      setMessages(res.data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadMessages();
+  }, [matchId]);
+
+  const sendMessage = async (e) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setSending(true);
+    try {
+      const res = await API.post(`/matches/${matchId}/messages/`, { content: text.trim() });
+      setMessages((prev) => [...prev, res.data]);
+      setText('');
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 p-3 rounded border bg-white">
+      <div className="d-flex justify-content-between align-items-center mb-2">
+        <span className="fw-semibold small">Coordination Chat</span>
+        <button
+          type="button"
+          className="btn btn-link btn-sm p-0 text-decoration-none"
+          onClick={loadMessages}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+
+      <div
+        className="mb-2 p-2 rounded bg-light border overflow-auto"
+        style={{ maxHeight: '160px', minHeight: '60px' }}
+      >
+        {loading && messages.length === 0 ? (
+          <div className="small text-muted">Loading messages...</div>
+        ) : messages.length === 0 ? (
+          <div className="small text-muted">No messages yet. Say hello to coordinate pickup!</div>
+        ) : (
+          messages.map((msg) => {
+            const isMe = currentUser && msg.sender === currentUser.id;
+            return (
+              <div
+                key={msg.id}
+                className={`mb-2 d-flex flex-column ${isMe ? 'align-items-end' : 'align-items-start'}`}
+              >
+                <span className="small text-muted" style={{ fontSize: '0.72rem' }}>
+                  {isMe ? 'You' : msg.sender_username} •{' '}
+                  {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+                <div
+                  className={`px-2 py-1 rounded small ${
+                    isMe ? 'bg-primary text-white' : 'bg-white border text-dark'
+                  }`}
+                >
+                  {msg.content}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <form onSubmit={sendMessage} className="input-group input-group-sm">
+        <input
+          type="text"
+          className="form-control"
+          placeholder="Type a message..."
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button type="submit" className="btn btn-primary" disabled={sending || !text.trim()}>
+          {sending ? '...' : 'Send'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function MatchRatingWidget({ matchId }) {
+  const [stars, setStars] = useState(5);
+  const [feedback, setFeedback] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+
+  const handleRate = async (e) => {
+    e.preventDefault();
+    setStatusMsg('');
+    try {
+      await API.post(`/matches/${matchId}/rate/`, { stars, feedback });
+      setSubmitted(true);
+      setStatusMsg('Thanks! Your rating helps improve future match recommendations.');
+    } catch (err) {
+      setStatusMsg(err.response?.data?.error || 'Could not submit rating.');
+    }
+  };
+
+  if (submitted) {
+    return <div className="alert alert-success small py-2 mt-3 mb-0">{statusMsg}</div>;
+  }
+
+  return (
+    <form onSubmit={handleRate} className="mt-3 p-3 rounded border bg-warning-subtle">
+      <div className="fw-semibold small mb-2">Rate this completed exchange</div>
+      <div className="d-flex align-items-center gap-2 mb-2">
+        {[1, 2, 3, 4, 5].map((num) => (
+          <button
+            key={num}
+            type="button"
+            onClick={() => setStars(num)}
+            className={`btn btn-sm rounded-circle ${
+              num <= stars ? 'btn-warning' : 'btn-outline-secondary'
+            }`}
+            style={{ width: '32px', height: '32px', padding: 0 }}
+          >
+            ★
+          </button>
+        ))}
+        <span className="small text-muted ms-1">{stars}/5</span>
+      </div>
+      <div className="input-group input-group-sm">
+        <input
+          type="text"
+          className="form-control"
+          placeholder="Optional feedback..."
+          value={feedback}
+          onChange={(e) => setFeedback(e.target.value)}
+        />
+        <button type="submit" className="btn btn-dark">Submit</button>
+      </div>
+      {statusMsg && <div className="small text-danger mt-1">{statusMsg}</div>}
+    </form>
+  );
+}
+
 function Navbar({ user, onLogout }) {
   return (
     <nav className="navbar navbar-expand-lg navbar-dark sahaayikha-navbar shadow-sm mb-4 py-3">
@@ -143,7 +408,8 @@ function FeedPage({ user }) {
     setLoadingRecsId(needId);
     try {
       const res = await API.get(`/needs/${needId}/recommendations/`);
-      setRecsByNeed((prev) => ({ ...prev, [needId]: res.data.recommendations || [] }));
+      const list = Array.isArray(res.data) ? res.data : res.data?.recommendations || [];
+      setRecsByNeed((prev) => ({ ...prev, [needId]: list }));
     } catch (err) {
       console.error(err);
       setRecsByNeed((prev) => ({ ...prev, [needId]: [] }));
@@ -207,7 +473,6 @@ function FeedPage({ user }) {
 
   return (
     <div className="container pb-5">
-      {/* Hero Banner */}
       <div className="hero-banner p-4 p-md-5 mb-4 shadow-sm">
         <div className="row align-items-center g-3">
           <div className="col-lg-8">
@@ -235,7 +500,6 @@ function FeedPage({ user }) {
         </div>
       </div>
 
-      {/* KPI Stat Cards */}
       <div className="row g-3 mb-4">
         <div className="col-6 col-lg-3">
           <div className="card stat-card shadow-sm h-100">
@@ -283,7 +547,6 @@ function FeedPage({ user }) {
         </div>
       </div>
 
-      {/* Category Activity Overview */}
       <div className="card stat-card shadow-sm mb-4">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-3">
@@ -309,7 +572,6 @@ function FeedPage({ user }) {
             ))}
           </div>
 
-          {/* Interactive Category Pills + Search */}
           <div className="d-flex flex-wrap gap-2 mb-3">
             <button
               type="button"
@@ -375,7 +637,6 @@ function FeedPage({ user }) {
         </div>
       )}
 
-      {/* Main Two-Column Feed */}
       <div className="row g-4">
         <div className="col-lg-6">
           <div className="d-flex justify-content-between align-items-center mb-3">
@@ -386,9 +647,7 @@ function FeedPage({ user }) {
             <div className="alert alert-light border rounded-4">
               No matching community needs found.{' '}
               {hasActiveFilters && (
-                <button className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>
-                  Reset filters
-                </button>
+                <button className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>Reset filters</button>
               )}
             </div>
           ) : (
@@ -446,37 +705,47 @@ function FeedPage({ user }) {
                         ) : (recsByNeed[item.id] || []).length === 0 ? (
                           <div className="small text-muted">No matching available resources found yet.</div>
                         ) : (
-                          (recsByNeed[item.id] || []).map((rec) => (
-                            <div className="border rounded-3 bg-white p-3 mb-2 small shadow-sm" key={rec.resource_id}>
-                              <div className="d-flex justify-content-between align-items-center mb-1">
-                                <strong className="fs-6">{rec.title}</strong>
-                                <span className="badge rounded-pill bg-primary">{rec.match_score}% Match</span>
+                          (recsByNeed[item.id] || []).map((rec) => {
+                            const scoreVal = rec.match_score ?? rec.score ?? 0;
+                            return (
+                              <div className="border rounded-3 bg-white p-3 mb-2 small shadow-sm" key={rec.resource_id}>
+                                <div className="d-flex justify-content-between align-items-center mb-1">
+                                  <strong className="fs-6">{rec.title || rec.resource_title}</strong>
+                                  <span className="badge rounded-pill bg-primary">{scoreVal}% Match</span>
+                                </div>
+                                <div className="progress mb-2" style={{ height: '6px' }}>
+                                  <div
+                                    className="progress-bar bg-primary"
+                                    style={{ width: `${Math.min(100, Math.max(0, scoreVal))}%` }}
+                                  />
+                                </div>
+                                <div className="text-muted mb-2">
+                                  Helper: <strong>{rec.provider_username || rec.helper_username}</strong> • Area: <strong>{rec.location}</strong> • Qty: {rec.quantity}
+                                </div>
+                                <ul className="mb-2 ps-3 text-secondary">
+                                  {Array.isArray(rec.reasons)
+                                    ? rec.reasons.map((r, idx) => <li key={idx}>{r}</li>)
+                                    : rec.breakdown && (
+                                        <>
+                                          <li>Category match score: {rec.breakdown.category}/40</li>
+                                          <li>Location proximity score: {rec.breakdown.location}/30</li>
+                                          <li>Urgency priority score: {rec.breakdown.urgency}/20</li>
+                                          <li>Availability / rating score: {rec.breakdown.availability_rating}/10</li>
+                                        </>
+                                      )}
+                                </ul>
+                                {canClaimResource && item.status === 'open' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-success rounded-pill px-3"
+                                    onClick={() => handleMatch('resource', rec.resource_id)}
+                                  >
+                                    Claim This Resource
+                                  </button>
+                                )}
                               </div>
-                              <div className="progress mb-2" style={{ height: '6px' }}>
-                                <div
-                                  className="progress-bar bg-primary"
-                                  style={{ width: `${rec.match_score}%` }}
-                                />
-                              </div>
-                              <div className="text-muted mb-2">
-                                Helper: <strong>{rec.provider_username}</strong> • Area: <strong>{rec.location}</strong> • Qty: {rec.quantity}
-                              </div>
-                              <ul className="mb-2 ps-3 text-secondary">
-                                {rec.reasons.map((r, idx) => (
-                                  <li key={idx}>{r}</li>
-                                ))}
-                              </ul>
-                              {canClaimResource && item.status === 'open' && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-success rounded-pill px-3"
-                                  onClick={() => handleMatch('resource', rec.resource_id)}
-                                >
-                                  Claim This Resource
-                                </button>
-                              )}
-                            </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     )}
@@ -496,9 +765,7 @@ function FeedPage({ user }) {
             <div className="alert alert-light border rounded-4">
               No matching resources found.{' '}
               {hasActiveFilters && (
-                <button className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>
-                  Reset filters
-                </button>
+                <button className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>Reset filters</button>
               )}
             </div>
           ) : (
@@ -543,7 +810,7 @@ function FeedPage({ user }) {
   );
 }
 
-function MatchesPage() {
+function MatchesPage({ user }) {
   const [matches, setMatches] = useState([]);
   const [msg, setMsg] = useState('');
 
@@ -608,14 +875,27 @@ function MatchesPage() {
                       {m.helper_email && <span>({m.helper_email})</span>}
                     </div>
                   </div>
-                  {m.status !== 'completed' && (
-                    <button
-                      className="btn btn-sm btn-success rounded-pill px-3"
-                      onClick={() => markComplete(m.id)}
-                    >
-                      Mark Completed
-                    </button>
-                  )}
+                  <div className="d-flex flex-wrap gap-2">
+                    {m.status !== 'completed' && (
+                      <button
+                        className="btn btn-sm btn-success rounded-pill px-3"
+                        onClick={() => markComplete(m.id)}
+                      >
+                        Mark Completed
+                      </button>
+                    )}
+                  </div>
+                  <HandoverTracker
+                    match={m}
+                    onUpdated={(updated) => {
+                      setMatches((prev) =>
+                        prev.map((item) => (item.id === updated.id ? updated : item))
+                      );
+                      setMsg('Delivery stage updated!');
+                    }}
+                  />
+                  <MatchChat matchId={m.id} currentUser={user} />
+                  {m.status === 'completed' && <MatchRatingWidget matchId={m.id} />}
                 </div>
               </div>
             </div>
@@ -788,17 +1068,38 @@ function PostItemPage({ user }) {
     setDetecting(true);
     setFeedback('');
     try {
-      const res = await API.post('/classify-need/', { title, description });
+      let res;
+      try {
+        res = await API.post('/needs/predict/', { title, description });
+      } catch (err) {
+        if (err.response?.status === 404) {
+          res = await API.post('/classify-need/', { title, description });
+        } else {
+          throw err;
+        }
+      }
+
       if (CATEGORIES.includes(res.data.category)) {
         setCategory(res.data.category);
       }
       if (['Low', 'Medium', 'High'].includes(res.data.urgency)) {
         setUrgency(res.data.urgency);
       }
-      const pct = Math.round((res.data.confidence || 0) * 100);
-      setFeedback(`Auto-detected: ${res.data.category} (${pct}% confidence) • Urgency: ${res.data.urgency}`);
+      const confValue =
+        typeof res.data.confidence === 'number'
+          ? Math.round(res.data.confidence * 100)
+          : null;
+      setFeedback(
+        confValue !== null
+          ? `Auto-detected: ${res.data.category} (${confValue}% confidence) • Urgency: ${res.data.urgency}`
+          : `Auto-detected: ${res.data.category} • Urgency: ${res.data.urgency}`
+      );
     } catch (err) {
-      setFeedback(err.response?.data?.detail || 'Could not run auto-detection.');
+      setFeedback(
+        err.response?.data?.error ||
+          err.response?.data?.detail ||
+          'Could not run auto-detection.'
+      );
     } finally {
       setDetecting(false);
     }
@@ -947,7 +1248,7 @@ export default function App() {
         <Route path="/login" element={user ? <Navigate to="/" /> : <LoginPage onLogin={setUser} />} />
         <Route path="/register" element={user ? <Navigate to="/" /> : <RegisterPage />} />
         <Route path="/post" element={user ? <PostItemPage user={user} /> : <Navigate to="/login" />} />
-        <Route path="/matches" element={user ? <MatchesPage /> : <Navigate to="/login" />} />
+        <Route path="/matches" element={user ? <MatchesPage user={user} /> : <Navigate to="/login" />} />
       </Routes>
     </Router>
   );

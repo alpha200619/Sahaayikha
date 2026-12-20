@@ -1,25 +1,27 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .views import (
-    RegisterView,
-    ProfileView,
-    ClassifyNeedView,
     NeedListCreateView,
-    NeedRecommendationsView,
     ResourceListCreateView,
     MatchListCreateView,
-    MatchCompleteView,
+    predict_need_category_view,
+    recommend_matches_view,
+    update_match_status_view,
+    complete_match_view,
+    update_delivery_status_view,
+    match_messages_view,
+    rate_match_view,
 )
 
 urlpatterns = [
-    path('auth/register/', RegisterView.as_view(), name='register'),
-    path('auth/login/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
-    path('auth/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
-    path('auth/profile/', ProfileView.as_view(), name='profile'),
-    path('classify-need/', ClassifyNeedView.as_view(), name='classify-need'),
     path('needs/', NeedListCreateView.as_view(), name='need-list-create'),
-    path('needs/<int:pk>/recommendations/', NeedRecommendationsView.as_view(), name='need-recommendations'),
+    path('needs/predict/', predict_need_category_view, name='need-predict'),
+    path('needs/<int:need_id>/recommendations/', recommend_matches_view, name='need-recommendations'),
     path('resources/', ResourceListCreateView.as_view(), name='resource-list-create'),
     path('matches/', MatchListCreateView.as_view(), name='match-list-create'),
-    path('matches/<int:pk>/complete/', MatchCompleteView.as_view(), name='match-complete'),
+    path('matches/<int:match_id>/status/', update_match_status_view, name='update-match-status'),
+    path('matches/<int:match_id>/complete/', complete_match_view, name='complete-match'),
+    path('matches/<int:match_id>/delivery/', update_delivery_status_view, name='update-match-delivery'),
+    path('matches/<int:match_id>/delivery-stage/', update_delivery_status_view, name='update-match-delivery-stage'),
+    path('matches/<int:match_id>/messages/', match_messages_view, name='match-messages'),
+    path('matches/<int:match_id>/rate/', rate_match_view, name='rate-match'),
 ]
