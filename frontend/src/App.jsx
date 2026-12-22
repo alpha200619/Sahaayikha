@@ -147,32 +147,56 @@ function MatchChat({ matchId, currentUser }) {
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
 
-  const loadMessages = async () => {
-    setLoading(true);
+  const loadMessages = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await API.get(`/matches/${matchId}/messages/`);
-      setMessages(res.data);
+      setMessages(Array.isArray(res.data) ? res.data : res.data?.results || []);
+      setError('');
     } catch (err) {
+      if (!silent) {
+        setError(
+          err.response?.status === 401
+            ? 'Session expired — please log in again.'
+            : err.response?.data?.error ||
+              err.response?.data?.detail ||
+              'Could not load messages.'
+        );
+      }
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadMessages();
+    loadMessages(false);
+    const interval = setInterval(() => loadMessages(true), 5000);
+    return () => clearInterval(interval);
   }, [matchId]);
 
   const sendMessage = async (e) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
     setSending(true);
+    setError('');
     try {
-      const res = await API.post(`/matches/${matchId}/messages/`, { content: text.trim() });
+      const res = await API.post(`/matches/${matchId}/messages/`, { content: trimmed });
       setMessages((prev) => [...prev, res.data]);
       setText('');
     } catch (err) {
+      const data = err.response?.data;
+      setError(
+        err.response?.status === 401
+          ? 'Session expired — please log in again.'
+          : data?.error ||
+            data?.detail ||
+            data?.content?.[0] ||
+            'Could not send message.'
+      );
       console.error(err);
     } finally {
       setSending(false);
@@ -186,7 +210,7 @@ function MatchChat({ matchId, currentUser }) {
         <button
           type="button"
           className="btn btn-link btn-sm p-0 text-decoration-none"
-          onClick={loadMessages}
+          onClick={() => loadMessages(false)}
           disabled={loading}
         >
           Refresh
@@ -211,7 +235,12 @@ function MatchChat({ matchId, currentUser }) {
               >
                 <span className="small text-muted" style={{ fontSize: '0.72rem' }}>
                   {isMe ? 'You' : msg.sender_username} •{' '}
-                  {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {msg.created_at
+                    ? new Date(msg.created_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : ''}
                 </span>
                 <div
                   className={`px-2 py-1 rounded small ${
@@ -238,6 +267,7 @@ function MatchChat({ matchId, currentUser }) {
           {sending ? '...' : 'Send'}
         </button>
       </form>
+      {error && <div className="small text-danger mt-1">{error}</div>}
     </div>
   );
 }
