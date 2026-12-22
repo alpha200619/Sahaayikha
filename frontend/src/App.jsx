@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate } from 'react-router-dom';
 import API from './api';
 import './App.css';
@@ -148,12 +148,21 @@ function MatchChat({ matchId, currentUser }) {
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [lastChecked, setLastChecked] = useState('');
+  const messagesEndRef = useRef(null);
 
   const loadMessages = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
       const res = await API.get(`/matches/${matchId}/messages/`);
       setMessages(Array.isArray(res.data) ? res.data : res.data?.results || []);
+      setLastChecked(
+        new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      );
       setError('');
     } catch (err) {
       if (!silent) {
@@ -176,6 +185,10 @@ function MatchChat({ matchId, currentUser }) {
     const interval = setInterval(() => loadMessages(true), 5000);
     return () => clearInterval(interval);
   }, [matchId]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
 
   const sendMessage = async (e) => {
     e.preventDefault();
@@ -207,14 +220,19 @@ function MatchChat({ matchId, currentUser }) {
     <div className="mt-3 p-3 rounded border bg-white">
       <div className="d-flex justify-content-between align-items-center mb-2">
         <span className="fw-semibold small">Coordination Chat</span>
-        <button
-          type="button"
-          className="btn btn-link btn-sm p-0 text-decoration-none"
-          onClick={() => loadMessages(false)}
-          disabled={loading}
-        >
-          Refresh
-        </button>
+        <div className="d-flex align-items-center gap-2">
+          <span className="text-muted" style={{ fontSize: '0.72rem' }}>
+            {loading ? 'Checking...' : lastChecked ? `Synced ${lastChecked}` : ''}
+          </span>
+          <button
+            type="button"
+            className="btn btn-link btn-sm p-0 text-decoration-none"
+            onClick={() => loadMessages(false)}
+            disabled={loading}
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
       <div
@@ -253,6 +271,7 @@ function MatchChat({ matchId, currentUser }) {
             );
           })
         )}
+        <div ref={messagesEndRef} />
       </div>
 
       <form onSubmit={sendMessage} className="input-group input-group-sm">
@@ -381,6 +400,7 @@ function FeedPage({ user }) {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [locationQuery, setLocationQuery] = useState('');
   const [showClosed, setShowClosed] = useState(true);
+  const [showEscalatedOnly, setShowEscalatedOnly] = useState(false);
   const [openRecsNeedId, setOpenRecsNeedId] = useState(null);
   const [recsByNeed, setRecsByNeed] = useState({});
   const [loadingRecsId, setLoadingRecsId] = useState(null);
@@ -466,10 +486,14 @@ function FeedPage({ user }) {
     setSelectedCategory('All');
     setLocationQuery('');
     setShowClosed(true);
+    setShowEscalatedOnly(false);
   };
 
   const hasActiveFilters =
-    selectedCategory !== 'All' || locationQuery.trim() !== '' || !showClosed;
+    selectedCategory !== 'All' ||
+    locationQuery.trim() !== '' ||
+    !showClosed ||
+    showEscalatedOnly;
 
   const canOfferHelp = user && (user.role === 'helper' || user.role === 'ngo');
   const canClaimResource = user && user.role === 'resident';
@@ -485,7 +509,9 @@ function FeedPage({ user }) {
     return catOk && locOk && statusOk;
   };
 
-  const filteredNeeds = needs.filter((n) => matchesFilter(n, 'open'));
+  const filteredNeeds = needs.filter(
+    (n) => matchesFilter(n, 'open') && (!showEscalatedOnly || n.escalated_to_ngo)
+  );
   const filteredResources = resources.filter((r) => matchesFilter(r, 'available'));
 
   const openNeedsCount = needs.filter((n) => n.status === 'open').length;
@@ -634,6 +660,13 @@ function FeedPage({ user }) {
                 {cat}
               </button>
             ))}
+            <button
+              type="button"
+              className={`btn btn-sm category-pill ${showEscalatedOnly ? 'btn-dark text-warning' : 'btn-outline-dark'}`}
+              onClick={() => setShowEscalatedOnly((prev) => !prev)}
+            >
+              NGO Escalated Only
+            </button>
           </div>
 
           <div className="row g-2 align-items-center">
