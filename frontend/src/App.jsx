@@ -427,6 +427,20 @@ function FeedPage({ user }) {
     }
   };
 
+  const handleEscalate = async (needId) => {
+    try {
+      await API.post(`/needs/${needId}/escalate/`);
+      setMessage('Need escalated to NGOs for priority intervention.');
+      loadData();
+    } catch (err) {
+      setMessage(
+        err.response?.data?.error ||
+          err.response?.data?.detail ||
+          'Could not escalate this need.'
+      );
+    }
+  };
+
   const toggleRecommendations = async (needId) => {
     if (openRecsNeedId === needId) {
       setOpenRecsNeedId(null);
@@ -691,9 +705,16 @@ function FeedPage({ user }) {
                   <div className="card-body">
                     <div className="d-flex justify-content-between align-items-start gap-2">
                       <h5 className="card-title fw-bold mb-1">{item.title}</h5>
-                      <span className={`badge rounded-pill ${urgencyBadgeClass(item.urgency)}`}>
-                        {item.urgency} Urgency
-                      </span>
+                      <div className="d-flex gap-1 align-items-center">
+                        {item.escalated_to_ngo && (
+                          <span className="badge rounded-pill bg-dark text-warning">
+                            NGO Escalated
+                          </span>
+                        )}
+                        <span className={`badge rounded-pill ${urgencyBadgeClass(item.urgency)}`}>
+                          {item.urgency} Urgency
+                        </span>
+                      </div>
                     </div>
                     <p className="card-text text-secondary mt-2">{item.description}</p>
                     <div className="d-flex flex-wrap gap-2 small text-muted mb-3">
@@ -705,7 +726,7 @@ function FeedPage({ user }) {
                       <span className={`badge rounded-pill ${statusBadgeClass(item.status)} text-uppercase`}>
                         {item.status}
                       </span>
-                      <div className="d-flex gap-2">
+                      <div className="d-flex gap-2 flex-wrap">
                         <button
                           type="button"
                           className={`btn btn-sm rounded-pill px-3 ${isOpenRecs ? 'btn-secondary' : 'btn-outline-primary'}`}
@@ -713,6 +734,19 @@ function FeedPage({ user }) {
                         >
                           {isOpenRecs ? 'Hide Matches' : 'Recommended Matches'}
                         </button>
+                        {item.status === 'open' &&
+                          item.urgency === 'High' &&
+                          !item.escalated_to_ngo &&
+                          user &&
+                          (user.role === 'ngo' || user.id === item.user) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger rounded-pill px-3"
+                              onClick={() => handleEscalate(item.id)}
+                            >
+                              Escalate to NGO
+                            </button>
+                          )}
                         {item.status === 'open' && canOfferHelp && item.user !== user.id && (
                           <button
                             className="btn btn-sm btn-success rounded-pill px-3"

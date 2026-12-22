@@ -17,9 +17,11 @@ class NeedSerializer(serializers.ModelSerializer):
             'urgency',
             'location',
             'status',
+            'escalated_to_ngo',
+            'escalated_at',
             'created_at',
         ]
-        read_only_fields = ['user', 'created_at']
+        read_only_fields = ['user', 'escalated_to_ngo', 'escalated_at', 'created_at']
 
 
 class ResourceSerializer(serializers.ModelSerializer):

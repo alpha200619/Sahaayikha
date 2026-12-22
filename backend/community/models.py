@@ -58,7 +58,15 @@ class Need(models.Model):
     urgency = models.CharField(max_length=16, choices=URGENCY_CHOICES, default='Medium')
     location = models.CharField(max_length=120)
     status = models.CharField(max_length=20, choices=NEED_STATUS_CHOICES, default='open')
+    escalated_to_ngo = models.BooleanField(default=False)
+    escalated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def escalate_to_ngo(self):
+        if not self.escalated_to_ngo:
+            self.escalated_to_ngo = True
+            self.escalated_at = timezone.now()
+            self.save(update_fields=['escalated_to_ngo', 'escalated_at'])
 
     def __str__(self):
         return f"{self.title} ({self.status})"

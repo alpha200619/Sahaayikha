@@ -61,6 +61,41 @@ class NeedListCreateView(generics.ListCreateAPIView):
         serializer.save(user=self.request.user)
 
 
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def escalate_need_view(request, need_id):
+    need = get_object_or_404(Need, id=need_id)
+    user = request.user
+    user_role = getattr(user, 'role', '')
+
+    is_allowed = (
+        getattr(user, 'is_staff', False)
+        or getattr(user, 'is_superuser', False)
+        or user_role == 'ngo'
+        or need.user == user
+    )
+    if not is_allowed:
+        return Response(
+            {'error': 'Only the need owner, an NGO, or staff can escalate this need.'},
+            status=drf_status.HTTP_403_FORBIDDEN,
+        )
+
+    if need.status == 'fulfilled':
+        return Response(
+            {'error': 'Fulfilled needs do not need NGO escalation.'},
+            status=drf_status.HTTP_400_BAD_REQUEST,
+        )
+
+    if need.urgency != 'High':
+        return Response(
+            {'error': 'Only High-urgency needs can be escalated to NGOs.'},
+            status=drf_status.HTTP_400_BAD_REQUEST,
+        )
+
+    need.escalate_to_ngo()
+    return Response(NeedSerializer(need).data, status=drf_status.HTTP_200_OK)
+
+
 class ResourceListCreateView(generics.ListCreateAPIView):
     queryset = Resource.objects.all().order_by('-created_at')
     serializer_class = ResourceSerializer
