@@ -29,7 +29,17 @@ ALLOWED_DELIVERY_STAGES = {
     'delivered',
 }
 
+AREA_ALIASES = {
+    'chaganassery': 'changanassery',
+    'changanacherry': 'changanassery',
+}
+
 _ML_MODEL = None
+
+
+def _normalize_area(raw_loc):
+    cleaned = ' '.join((raw_loc or 'Unknown').strip().lower().split())
+    return AREA_ALIASES.get(cleaned, cleaned)
 
 
 def _get_ml_model():
@@ -207,7 +217,7 @@ def recommend_matches_view(request, need_id):
 
     for res in resources:
         same_category = res.category.lower() == need.category.lower()
-        same_location = res.location.lower() == need.location.lower()
+        same_location = _normalize_area(res.location) == _normalize_area(need.location)
 
         cat_score = 40 if same_category else 10
         loc_score = 30 if same_location else 10
@@ -396,3 +406,80 @@ def rate_match_view(request, match_id):
         feedback=(request.data.get('feedback') or '').strip(),
     )
     return Response(MatchRatingSerializer(rating).data, status=201)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def demand_hotspots_view(request):
+    """
+    Aggregates open and high-urgency needs by location and category
+    so NGOs and coordinators can spot underserved demand hotspots.
+    """
+    open_needs = Need.objects.filter(status='open')
+    matched_needs = Need.objects.filter(status='matched')
+
+    area_map = {}
+    for need in open_needs.values('location', 'urgency', 'category', 'escalated_to_ngo'):
+        raw_loc = (need['location'] or 'Unknown').strip()
+        key = _normalize_area(raw_loc)
+        if key not in area_map:
+            area_map[key] = {
+                'location': key.title(),
+                'open_needs': 0,
+                'matched_needs': 0,
+                'high_urgency': 0,
+                'escalated': 0,
+                'categories': {},
+            }
+        entry = area_map[key]
+        entry['open_needs'] += 1
+        if need['urgency'] == 'High':
+            entry['high_urgency'] += 1
+        if need['escalated_to_ngo']:
+            entry['escalated'] += 1
+        cat = need['category'] or 'General'
+        entry['categories'][cat] = entry['categories'].get(cat, 0) + 1
+
+    for need in matched_needs.values('location'):
+        key = _normalize_area(need['location'])
+        if key in area_map:
+            area_map[key]['matched_needs'] += 1
+
+    resource_map = {}
+    for res in Resource.objects.filter(status='available').values('location'):
+        key = _normalize_area(res['location'])
+        resource_map[key] = resource_map.get(key, 0) + 1
+
+    hotspots = []
+    for key, entry in area_map.items():
+        available_supply = resource_map.get(key, 0)
+        top_category = (
+            max(entry['categories'].items(), key=lambda x: x[1])[0]
+            if entry['categories']
+            else 'General'
+        )
+        pressure_score = (
+            entry['open_needs'] * 10
+            + entry['high_urgency'] * 15
+            + entry['escalated'] * 20
+            - available_supply * 5
+        )
+        hotspots.append({
+            'location': entry['location'],
+            'open_needs': entry['open_needs'],
+            'matched_needs': entry['matched_needs'],
+            'high_urgency': entry['high_urgency'],
+            'escalated': entry['escalated'],
+            'available_resources': available_supply,
+            'supply_gap': max(0, entry['open_needs'] - available_supply),
+            'top_category': top_category,
+            'pressure_score': max(0, pressure_score),
+        })
+
+    hotspots.sort(key=lambda x: (x['pressure_score'], x['high_urgency']), reverse=True)
+
+    return Response({
+        'hotspots': hotspots,
+        'total_active_needs': open_needs.count(),
+        'total_areas': len(hotspots),
+    })

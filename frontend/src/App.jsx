@@ -12,6 +12,16 @@ const CATEGORIES = [
   'Skill Sharing',
 ];
 
+const AREA_ALIASES = {
+  chaganassery: 'changanassery',
+  changanacherry: 'changanassery',
+};
+
+const normalizeArea = (val = '') => {
+  const cleaned = val.trim().toLowerCase().replace(/\s+/g, ' ');
+  return AREA_ALIASES[cleaned] || cleaned;
+};
+
 const SAMPLE_NEED_PROMPTS = [
   {
     label: 'Urgent Medical',
@@ -218,15 +228,15 @@ function MatchChat({ matchId, currentUser }) {
 
   return (
     <div className="mt-3 p-3 rounded border bg-white">
-      <div className="d-flex justify-content-between align-items-center mb-2">
-        <span className="fw-semibold small">Coordination Chat</span>
-        <div className="d-flex align-items-center gap-2">
-          <span className="text-muted" style={{ fontSize: '0.72rem' }}>
+      <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+        <span className="fw-semibold small text-nowrap">Coordination Chat</span>
+        <div className="d-flex align-items-center gap-2 flex-shrink-0">
+          <span className="text-muted text-nowrap" style={{ fontSize: '0.72rem' }}>
             {loading ? 'Checking...' : lastChecked ? `Synced ${lastChecked}` : ''}
           </span>
           <button
             type="button"
-            className="btn btn-link btn-sm p-0 text-decoration-none"
+            className="btn btn-link btn-sm p-0 text-decoration-none text-nowrap"
             onClick={() => loadMessages(false)}
             disabled={loading}
           >
@@ -393,9 +403,117 @@ function Navbar({ user, onLogout }) {
   );
 }
 
+function DemandHotspotsPanel({ hotspots, loading, activeArea, onSelectArea }) {
+  if (loading) {
+    return (
+      <div className="card stat-card shadow-sm mb-4">
+        <div className="card-body small text-muted">Analyzing regional demand hotspots...</div>
+      </div>
+    );
+  }
+  if (!hotspots || hotspots.length === 0) return null;
+
+  const deduped = [];
+  const seen = new Set();
+  for (const spot of hotspots) {
+    const key = normalizeArea(spot.location || '');
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(spot);
+  }
+
+  const maxScore = Math.max(1, ...deduped.map((h) => h.pressure_score));
+
+  return (
+    <div className="card stat-card shadow-sm mb-4">
+      <div className="card-body">
+        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div>
+            <h6 className="fw-bold mb-0">Demand Hotspot Analytics</h6>
+            <span className="small text-muted">
+              Areas ranked by open needs, high-urgency pressure, NGO escalations &amp; supply gap
+            </span>
+          </div>
+          <span className="badge rounded-pill bg-danger-subtle text-danger">
+            Live Supply-Demand View
+          </span>
+        </div>
+
+        <div className="row g-3">
+          {deduped.slice(0, 4).map((spot, idx) => {
+            const pct = Math.round((spot.pressure_score / maxScore) * 100);
+            const barClass =
+              spot.high_urgency > 0
+                ? 'bg-danger'
+                : spot.escalated > 0
+                ? 'bg-warning'
+                : 'bg-primary';
+            const isSelected =
+              activeArea && normalizeArea(activeArea) === normalizeArea(spot.location);
+
+            return (
+              <div className="col-md-6 col-lg-3" key={`${spot.location}-${idx}`}>
+                <div
+                  className={`p-3 rounded-3 border h-100 d-flex flex-column justify-content-between ${
+                    isSelected ? 'bg-primary-subtle border-primary' : 'bg-light'
+                  }`}
+                >
+                  <div>
+                    <div className="d-flex justify-content-between align-items-center mb-1">
+                      <strong className="text-truncate">{spot.location}</strong>
+                      <span className={`badge rounded-pill ${barClass}`}>
+                        {spot.pressure_score}
+                      </span>
+                    </div>
+                    <div className="small text-muted mb-2">
+                      Top need: <span className="fw-medium text-dark">{spot.top_category}</span>
+                    </div>
+                    <div className="progress mb-2" style={{ height: '6px' }}>
+                      <div className={`progress-bar ${barClass}`} style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="d-flex flex-wrap gap-1 small mb-2">
+                      <span className="badge bg-white text-dark border">
+                        {spot.open_needs} open
+                      </span>
+                      {spot.high_urgency > 0 && (
+                        <span className="badge bg-danger-subtle text-danger border border-danger-subtle">
+                          {spot.high_urgency} urgent
+                        </span>
+                      )}
+                      {spot.escalated > 0 && (
+                        <span className="badge bg-dark text-warning">
+                          {spot.escalated} escalated
+                        </span>
+                      )}
+                      <span className="badge bg-success-subtle text-success border border-success-subtle">
+                        {spot.available_resources} supply
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-sm rounded-pill w-100 ${
+                      isSelected ? 'btn-primary' : 'btn-outline-primary'
+                    }`}
+                    onClick={() => onSelectArea(spot.location)}
+                  >
+                    {isSelected ? 'Filtering Area' : 'Filter Area'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FeedPage({ user }) {
   const [needs, setNeeds] = useState([]);
   const [resources, setResources] = useState([]);
+  const [hotspots, setHotspots] = useState([]);
+  const [loadingHotspots, setLoadingHotspots] = useState(false);
   const [message, setMessage] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [locationQuery, setLocationQuery] = useState('');
@@ -404,6 +522,7 @@ function FeedPage({ user }) {
   const [openRecsNeedId, setOpenRecsNeedId] = useState(null);
   const [recsByNeed, setRecsByNeed] = useState({});
   const [loadingRecsId, setLoadingRecsId] = useState(null);
+  const feedSectionRef = useRef(null);
 
   const loadData = async () => {
     try {
@@ -416,11 +535,29 @@ function FeedPage({ user }) {
     } catch (err) {
       console.error(err);
     }
+
+    if (localStorage.getItem('access_token')) {
+      setLoadingHotspots(true);
+      API.get('/analytics/hotspots/')
+        .then((res) => setHotspots(res.data?.hotspots || []))
+        .catch(() => setHotspots([]))
+        .finally(() => setLoadingHotspots(false));
+    } else {
+      setHotspots([]);
+    }
   };
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [user]);
+
+  const handleSelectArea = (area) => {
+    setSelectedCategory('All');
+    setShowEscalatedOnly(false);
+    setShowClosed(true);
+    setLocationQuery(area);
+    feedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleMatch = async (type, id) => {
     if (!user) {
@@ -500,11 +637,12 @@ function FeedPage({ user }) {
 
   const matchesFilter = (item, openStatus) => {
     const catOk = selectedCategory === 'All' || item.category === selectedCategory;
+    const q = locationQuery.trim();
     const locOk =
-      !locationQuery.trim() ||
-      item.location.toLowerCase().includes(locationQuery.trim().toLowerCase()) ||
-      item.title.toLowerCase().includes(locationQuery.trim().toLowerCase()) ||
-      (item.description || '').toLowerCase().includes(locationQuery.trim().toLowerCase());
+      !q ||
+      normalizeArea(item.location).includes(normalizeArea(q)) ||
+      item.title.toLowerCase().includes(q.toLowerCase()) ||
+      (item.description || '').toLowerCase().includes(q.toLowerCase());
     const statusOk = showClosed || item.status === openStatus;
     return catOk && locOk && statusOk;
   };
@@ -617,6 +755,13 @@ function FeedPage({ user }) {
         </div>
       </div>
 
+      <DemandHotspotsPanel
+        hotspots={hotspots}
+        loading={loadingHotspots}
+        activeArea={locationQuery}
+        onSelectArea={handleSelectArea}
+      />
+
       <div className="card stat-card shadow-sm mb-4">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-3">
@@ -714,7 +859,7 @@ function FeedPage({ user }) {
         </div>
       )}
 
-      <div className="row g-4">
+      <div className="row g-4" ref={feedSectionRef}>
         <div className="col-lg-6">
           <div className="d-flex justify-content-between align-items-center mb-3">
             <h4 className="fw-bold mb-0">Community Needs</h4>

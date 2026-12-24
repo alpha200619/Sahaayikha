@@ -11,6 +11,7 @@ from .views import (
     update_delivery_status_view,
     match_messages_view,
     rate_match_view,
+    demand_hotspots_view,
 )
 
 urlpatterns = [
@@ -26,4 +27,5 @@ urlpatterns = [
     path('matches/<int:match_id>/delivery-stage/', update_delivery_status_view, name='update-match-delivery-stage'),
     path('matches/<int:match_id>/messages/', match_messages_view, name='match-messages'),
     path('matches/<int:match_id>/rate/', rate_match_view, name='rate-match'),
+    path('analytics/hotspots/', demand_hotspots_view, name='demand-hotspots'),
 ]
